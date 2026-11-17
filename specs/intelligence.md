@@ -457,6 +457,159 @@ Report email and the Reports page share the report HTML contract stylesheet.
 Tokens are generated from the canonical design linked in `design/README.md`.
 Email is self-contained, with explicit surfaces, light/dark media support, and a
 root data-theme override. Chart PNGs intentionally retain an opaque light canvas.
+The web app root explicitly selects `data-theme="light"`, so embedded saved
+reports and regeneration previews match the light application shell even when
+the device prefers dark mode. Standalone report/email documents retain their
+device-responsive theme; the application override is not written into report HTML.
 Cost series use amber/orange/rose; investments use indigo/blue/teal; income is
 green and prior periods are slate. Category IDs, not period ranking, select a
 stable family shade. Shades 700/900 retain at least 4.5:1 canvas contrast.
+
+### Whole-month financial reviews
+
+Daily and weekly reports remain anomaly digests. A `last-complete-month` report
+instead assesses income, gross spending, refunds, cash surplus, dominant drivers,
+income concentration, portfolio allocation and liquidity, and supported actions.
+Stable but financially important patterns remain eligible for monthly prose.
+The reviewer checks monthly coverage as well as individual claims. Exact opposing amounts require the same normalized counterparty as well as
+matching account and a seven-day window to become offset candidates. Matching
+amounts alone do not establish an economic relationship.
+
+The `briefing` tool adds `monthlyReview` for monthly reports. It uses all scoped
+reportable facts, not just alert candidates or facts above the line-item floor.
+It separates currencies, exposes current/prior totals and settlement-status
+breakdowns, and bounds root category, overlapping label, income-party, largest
+transaction and bank-side portfolio driver lists to eight entries. Party strings
+are not reliable entity identifiers. Labels overlap and cannot be added to
+category totals. Bank-side portfolio movements remain outside household flows
+and can duplicate investment movement legs. Own-account transfers remain hidden.
+Historical PENDING card records remain included. The review must disclose
+material uncertainty rather than silently treating them as settled or excluding
+them. An absence of records does not prove complete account coverage. Transfers to
+own investment accounts outside the connected coverage are not spending or
+loss. Reports must disclose that missing destination records prevent full
+reconciliation; they must not fabricate matching legs or investment positions.
+
+All `*Cents` fields and fact `cents` are integer minor currency units. Investment
+change evidence also supplies locale-formatted money. Divide cents by 100 once.
+At the model-tool boundary, monetary keys ending in `Cents` or `_cents`, plus
+fact `cents`, become locale-formatted `Amount`, `_amount` or `amount` fields.
+Models never receive ambiguous raw minor-unit integers for those fields. HTTP
+and internal tool contracts retain cents for callers that perform arithmetic.
+Currency context is inherited from the row or report, including nested credit
+limits. Counts, quantities and ratios remain numeric. This boundary prevents the
+100-fold reporting scale error observed with raw monetary tool payloads.
+The briefing investment source sync range dates the current holdings evidence;
+it is not proof of a historical month-end valuation. Investment snapshot changes
+are not returns and can reflect subscriptions, redemptions and coverage changes.
+
+The `list_investments` tool accepts `limit` and `offset` with the same 50-row
+and 5000-offset bounds, so reviewers can inspect every current maturity instead
+of treating a truncated first page as unavailable evidence.
+
+The `investment_activity` tool pages connection-level investment movement records
+within the report window, ordered by provider date and stable ID. It exposes
+provider type, description, trade date, quantity, gross amount in cents and
+formatted money, original decimal net amount/value, income tax, IOF and sync
+timestamp. Each movement includes a supported investment-detail permalink for
+semantic evidence anchors, distinct from bank/card transaction links. Provider trade calendar dates are preserved without converting UTC
+midnight into the prior local day. `SELL` can represent a distribution rather
+than a disposal. Gross/net differences must not be described as investment loss
+without examining taxes. `limit` is 1–50 and `offset` is 0–5000; responses state
+the total and whether more rows exist. Account-scoped reports cannot expose
+connection-level investment movements.
+Each page also returns full-period gross movement totals by currency, economic
+movement kind and provider type/subtype, plus the contributing instruments and
+known-amount counts. These totals do not depend on pagination. A provider `SELL`
+explicitly described as `Rendimento` is a distribution; other fixed-income
+`SELL` rows are redemptions. Other unknown movements remain unclassified.
+Models must use these deterministic totals instead of manually summing pages,
+and distinguish gross amounts from net settlement proceeds.
+The monthly briefing supplies an explicitly formatted cash-surplus percentage
+change using income plus refunds minus gross expenses in both months. A
+nonpositive prior surplus has no percentage comparison. Models copy this value
+rather than recomputing a percentage from displayed totals.
+
+Monthly table presentation puts the newest month immediately after the metric
+column. Cumulative balances and month-over-month changes are calculated in
+chronological order before reversing display columns. Stored report tables are
+reordered on read and email rendering without rewriting the saved report, its
+facts, dates or narrative. Tables with merged cells or non-month headers are
+unchanged. Email applies trusted literal-color inline presentation after report
+sanitization, including cell borders, padding, number alignment and signed-value
+colors, so basic formatting survives removal of head styles. Browser CSS remains
+unchanged. No renderer can retroactively change an already delivered email.
+
+Generated report anchors are checked against href/permalink/periodHref fields
+actually returned by tools during that analyst/reviewer run. Unsupported or
+model-edited links become plain text without removing financial evidence. Link
+collection ignores URLs embedded in untrusted descriptions and memory prose.
+
+### Historical context and user-confirmed classifications
+
+Before describing a material movement as exceptional, report agents investigate
+comparable events over the preceding 12–24 months, or the available shorter
+history. Counterparty history and category/label history tools provide dates,
+amounts and classification evidence. The analysis packet loads at least two
+years of history and monthly income drivers include historical evidence. Monthly
+income history also groups confirmed classifications by label across bank-specific
+counterparty names, with up to eight labels ranked by current income, 24 monthly
+totals and three linked examples per month. Pending or assumed labels do not
+establish this correlation. Truncation metadata identifies omitted labels. A transparent quarterly-topup
+candidate is supplied when the latest three monthly totals at least 1.5 times
+the median positive-month total are each three months apart. The packet provides
+the observed months, amounts and median; this is evidence to investigate, not
+a guarantee of future payment or a fixed payout calendar. Agents
+infer cadence from observed events rather than configured payout months, and
+state coverage limits. A low previous month alone does not make recurring
+quarterly income exceptional.
+
+Accepted classification suggestions are user-confirmed facts, equivalent in
+authority to manual classifications. Reports must not add documentary-confirmation
+disclaimers solely because the annotation originated as a suggestion. Pending
+or assumed suggestions remain unconfirmed. Acceptance confirms the classification,
+not unrelated unsupported claims.
+
+### Explain economic flows and comparable recurring income
+
+Monthly assessments explain changes instead of listing instrument codes. They
+aggregate redemptions and investigate their relationship to linked transfers,
+comparing dates, net settlement proceeds and amounts. Own-account transfers
+remain excluded from household totals but may explain where investment funds
+went. Matching amounts alone do not establish the source of funding.
+`investment_activity` includes linked bank transfer legs for this investigation,
+with group IDs, account names, dated amounts and evidence links. Separate bank
+redemption settlement credits supply cash-side evidence beyond the eight largest
+portfolio drivers. They include automatic sweeps and must not all be labeled
+CDB disposals or added to duplicate investment movement records. It respects the
+report timezone and excludes merged account aliases. Both internal-transfer and investment-funding groups are visible as context, but
+only the former are structurally excluded. Funding-group accounting still follows
+the deterministic taxonomy treatment; the agent must not silently adjust totals.
+Account-scoped reports still
+cannot access connection-level investment activity or its transfer context.
+
+The tool also supplies up to 24 calendar months of distributions grouped by
+instrument and currency. Analysts compare a recurring distribution to the same
+instrument's previous calendar month, not to the whole portfolio. Both totals,
+the monetary difference and percentage belong in material comparisons. Missing
+history is not zero. Bank distribution history grouped by exact description,
+month, currency and settlement status supplies a fallback when provider investment
+history lacks the comparable month. It identifies credits by provider yield type
+or a yield description and must not be added to duplicate provider income.
+History is capped at 501 groups and transfers at 101 legs;
+reaching a cap means that evidence may be incomplete.
+
+Travel and tax findings follow the same reasoning standard: compare the prior
+comparable month, investigate quarterly, semiannual and annual recurrence from
+available 12–24 month history, and explain timing, installments or events when
+supported. No payout or tax calendar is hardcoded. Immaterial tax detail must
+not displace a material source-and-destination explanation.
+
+The investment tool supplies bounded redemption-to-transfer candidates. It groups
+POSTED redemption cash credits by source account, currency and local date, then
+compares each group with POSTED linked outflows from the same account/currency
+within three calendar days at 90–110% of the aggregate amount. Candidates include
+the contributing evidence, linked destination when present, transferred share and
+amount difference. They are alternatives, not additive flows or proof of funding.
+The difference is not the account's remaining balance. The report investigates
+and leads with supported material economic flows instead of individual trade codes.

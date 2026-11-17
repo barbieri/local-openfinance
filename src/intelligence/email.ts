@@ -3,9 +3,11 @@ import nodemailer, { type SendMailOptions } from 'nodemailer';
 import type SMTPTransport from 'nodemailer/lib/smtp-transport/index.js';
 import type { ResolvedAppConfig } from '../types.js';
 import type { IntelligenceChart } from './charts.js';
+import { inlineEmailPresentation } from './email-presentation.js';
 import { GUSTAVO_STYLE_CSS } from './gustavo-style.js';
 import type { LocalDatePeriod } from './period.js';
 import { formatLocalizedReportPeriod, type ReportDateStyle } from './report-date-format.js';
+import { newestMonthFirst } from './report-document.js';
 import { REPORT_HTML_CSS } from './report-html-contract.js';
 
 type ResolvedSmtpConfig = ResolvedAppConfig['notify']['smtp'];
@@ -163,10 +165,10 @@ function renderEmailHtml(content: EmailContent): string {
   return `<!doctype html>
 <html lang="${escapeHtml(content.language ?? 'en')}">
   <head><meta charset="utf-8" /><meta name="viewport" content="width=device-width" /><meta name="color-scheme" content="light dark" /><style>${GUSTAVO_STYLE_CSS}\n${REPORT_HTML_CSS}</style></head>
-  <body>
-    <main>
-      ${content.html}
-      ${chartHtml}
+  <body style="margin:0;padding:24px;background-color:#f6f7f9;color:#1f2937;font:400 15px/1.5 Arial,sans-serif">
+    <main style="max-width:760px;margin:auto;padding:24px;background-color:#ffffff;color:#1f2937;border:1px solid #e5e7eb;border-radius:12px">
+      ${inlineEmailPresentation(newestMonthFirst(content.html))}
+      ${inlineEmailPresentation(chartHtml)}
     </main>
   </body>
 </html>`;

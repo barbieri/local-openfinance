@@ -1,12 +1,20 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { buildAnnotationLabelIndex } from '../db/annotation-labels.js';
 import { intelligenceMemorySeed, readIntelligenceMemory } from '../db/intelligence.js';
+import { allSql } from '../db/sqlite-query.js';
 import type { ResolvedConfig } from '../types.js';
 import { HOLDING_INTELLIGENCE_TOOLS } from './holding-tools.js';
 import { IntelligenceToolError } from './intelligence-tool-error.js';
+import { INVESTMENT_ACTIVITY_TOOLS } from './investment-activity-tool.js';
+import { buildMonthlyReview } from './monthly-review.js';
 import type { LocalDatePeriod } from './period.js';
 import { buildReportPeriodHref } from './report-analysis.js';
-import { buildReportBriefing, resolveReportQueryScope } from './report-scope.js';
+import { formatMoney, formatSignedMoney } from './report-analysis-helpers.js';
+import {
+  buildReportBriefing,
+  REPORT_BRIEFING_ACCESS,
+  resolveReportQueryScope,
+} from './report-scope.js';
 import { buildReportCategoryIndex } from './report-taxonomy.js';
 import {
   defineIntelligenceTool,
@@ -37,7 +45,39 @@ const GENERAL_INTELLIGENCE_TOOLS = {
         period: value.period,
         analysis: value.analysis,
         netWorth: value.netWorth,
-        investments: value.investments,
+        moneyUnit:
+          'All *Cents and fact cents fields are integer minor currency units. Divide by 100 exactly once. Prefer formatted evidence for prose.',
+        investments: {
+          ...value.investments,
+          sourceSyncRange:
+            scope.report.accountIds.length === 0
+              ? allSql<{ oldest: string | null; newest: string | null }>(
+                  db,
+                  'SELECT min(synced_at) AS oldest, max(synced_at) AS newest FROM investments WHERE deleted_at IS NULL',
+                )[0]
+              : null,
+          valuationBasis:
+            'Current synced holdings at report generation, not historical month-end valuations. Snapshot differences include flows and coverage changes, not investment returns.',
+          formattedChanges:
+            value.investments.availability === 'included'
+              ? value.investments.materialChanges.map((change) => ({
+                  ...change,
+                  current: formatMoney(change.currentCents, scope.language, change.currency),
+                  previous: formatMoney(change.previousCents, scope.language, change.currency),
+                  delta: formatSignedMoney(change.deltaCents, scope.language, change.currency),
+                }))
+              : [],
+        },
+        ...(value.analysis.period.cadence === 'monthly'
+          ? {
+              monthlyReview: buildMonthlyReview(
+                value[REPORT_BRIEFING_ACCESS].reportableFacts,
+                scope,
+                resolved.config.web.publicBaseUrl,
+                value[REPORT_BRIEFING_ACCESS].portfolioFacts,
+              ),
+            }
+          : {}),
       };
     },
   }),
@@ -105,6 +145,7 @@ export const INTELLIGENCE_TOOLS = {
   ...GENERAL_INTELLIGENCE_TOOLS,
   ...TRANSACTION_INTELLIGENCE_TOOLS,
   ...HOLDING_INTELLIGENCE_TOOLS,
+  ...INVESTMENT_ACTIVITY_TOOLS,
 } as const;
 
 export type IntelligenceToolName = keyof typeof INTELLIGENCE_TOOLS;

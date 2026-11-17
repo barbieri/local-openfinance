@@ -393,8 +393,9 @@ export function saveReportRegeneration(
 
 export function buildMonthlyComparisonTable(analysis: ReportBriefing['analysis']): string {
   if (analysis.period.cadence !== 'monthly') return '';
-  const { buckets, balances, expenses, income, monthlyBalances, incomeMom, expenseMom } =
-    buildMonthlyComparisonModel(analysis.chart);
+  const model = buildMonthlyComparisonModel(analysis.chart);
+  const buckets = model.buckets.toReversed();
+  const { balances, expenses, income, monthlyBalances, incomeMom, expenseMom } = model;
   const money = getNumberFormat(analysis.language, {
     style: 'currency',
     currency: analysis.currency,
@@ -415,6 +416,7 @@ export function buildMonthlyComparisonTable(analysis: ReportBriefing['analysis']
     },
   ) =>
     `<tr><th>${escapeReportHtml(label)}</th>${values
+      .toReversed()
       .map(
         (value) =>
           `<td${valueClass(options.colored ? value : undefined, options.increaseIsFavorable)}>${escapeReportHtml(money.format(value / 100))}</td>`,
@@ -426,6 +428,7 @@ export function buildMonthlyComparisonTable(analysis: ReportBriefing['analysis']
     options: { increaseIsFavorable: boolean },
   ) =>
     `<tr><th>${escapeReportHtml(label)}</th>${values
+      .toReversed()
       .map((value) =>
         value === null
           ? `<td${valueClass()}>—</td>`

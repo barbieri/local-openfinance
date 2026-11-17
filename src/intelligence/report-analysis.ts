@@ -42,6 +42,7 @@ type BuildReportAnalysisInput = {
 export type ReportAnalysisPacket = {
   readonly analysis: ReportAnalysis;
   readonly reportableFacts: readonly ReportFact[];
+  readonly portfolioFacts: readonly ReportFact[];
 };
 
 export type {
@@ -71,7 +72,7 @@ export function buildReportAnalysisPacket(input: BuildReportAnalysisInput): Repo
   const previousPeriod = previousPeriodFor(scope.period, cadence);
   const historyStart = addDaysToLocalDateKey(
     scope.period.start,
-    -resolved.config.intelligence.rareLookbackYears * 366,
+    -Math.max(2, resolved.config.intelligence.rareLookbackYears) * 366,
   );
   const priorYearStart = `${Number(scope.period.end.slice(0, 4)) - 1}-01-01`;
   const loaded = loadReportFacts({
@@ -145,7 +146,11 @@ export function buildReportAnalysisPacket(input: BuildReportAnalysisInput): Repo
         ? buildYearOverYearComparison(currencyFacts, scope.period, loaded.coverageStart)
         : null,
   };
-  return { analysis, reportableFacts: analyticalFacts };
+  return {
+    analysis,
+    reportableFacts: analyticalFacts,
+    portfolioFacts: loaded.facts.filter((fact) => fact.treatment === 'portfolio-movement'),
+  };
 }
 
 function buildYearOverYearComparison(
@@ -241,7 +246,10 @@ function reportCadence(scope: ReportQueryScope): ReportCadence {
   return 'weekly';
 }
 
-function previousPeriodFor(period: LocalDatePeriod, cadence: ReportCadence): LocalDatePeriod {
+export function previousPeriodFor(
+  period: LocalDatePeriod,
+  cadence: ReportCadence,
+): LocalDatePeriod {
   if (cadence === 'monthly' && isCompleteCalendarMonth(period)) {
     const start = shiftLocalDateKeyMonths(period.start, -1);
     return { start, end: addDaysToLocalDateKey(period.start, -1) };

@@ -265,6 +265,7 @@ function resolveFact(input: {
   return {
     id: row.id,
     date: row.local_date,
+    status: row.status,
     cents: Math.abs(signed),
     currency: row.account_currency,
     direction,

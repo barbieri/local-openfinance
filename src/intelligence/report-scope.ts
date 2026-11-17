@@ -40,6 +40,7 @@ export const REPORT_BRIEFING_ACCESS = Symbol('report-briefing-access');
 
 export type ReportBriefingAccess = {
   readonly reportableFacts: readonly ReportFact[];
+  readonly portfolioFacts?: readonly ReportFact[] | undefined;
   readonly reportableTransactionIds: ReadonlySet<string>;
 };
 
@@ -90,6 +91,7 @@ export function buildReportBriefing(
     investments: buildInvestmentReportSnapshot(db, scope.report.id, scope.period, scope.report),
     [REPORT_BRIEFING_ACCESS]: {
       reportableFacts: packet.reportableFacts,
+      portfolioFacts: packet.portfolioFacts,
       reportableTransactionIds: new Set(packet.reportableFacts.map((fact) => fact.id)),
     },
   };

@@ -26,6 +26,7 @@ import {
   getReportChatBootstrap,
   ReportChatInputError,
 } from '../../intelligence/chat.js';
+import { newestMonthFirst } from '../../intelligence/report-document.js';
 import {
   previewReportRegeneration,
   ReportMemoryConflictError,
@@ -166,7 +167,7 @@ export function registerIntelligenceRoutes(app: Hono, ctx: WebServerContext): vo
         subject: run.subject,
         alertCount: run.alertCount,
         markdown: run.markdown,
-        html: run.html,
+        html: newestMonthFirst(run.html),
         chartNames,
         charts: chartNames.flatMap((name) => {
           const chart = getIntelligenceRunChart(ctx.db, run.id, name);

@@ -19,6 +19,7 @@ export type SpendingPattern =
 export type ReportFact = {
   readonly id: string;
   readonly date: string;
+  readonly status?: string | null | undefined;
   readonly cents: number;
   readonly currency: string;
   readonly direction: ReportFactDirection;
@@ -83,6 +84,7 @@ export type ReportCandidate = {
   readonly ratio?: string | undefined;
   readonly signal: 'no-baseline' | 'within-range' | 'unusual';
   readonly transactionIds: readonly string[];
+  readonly transactionLinks?: readonly { readonly id: string; readonly href: string }[] | undefined;
   readonly profileRefs: readonly string[];
   readonly preferredProfileRef?: string | undefined;
   readonly evidence: readonly string[];

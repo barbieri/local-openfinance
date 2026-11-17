@@ -5,8 +5,12 @@ import { loadConfig } from '../src/config/load-config.js';
 import { linkAccounts } from '../src/db/account-links.js';
 import { saveIntelligenceTaxonomyPolicy } from '../src/db/intelligence.js';
 import { migrateDatabase } from '../src/db/migrate.js';
-import { resolveReportQueryScope } from '../src/intelligence/report-scope.js';
-import { executeIntelligenceTool, IntelligenceToolError } from '../src/intelligence/tools.js';
+import { buildReportBriefing, resolveReportQueryScope } from '../src/intelligence/report-scope.js';
+import {
+  executeIntelligenceTool,
+  executeScopedIntelligenceTool,
+  IntelligenceToolError,
+} from '../src/intelligence/tools.js';
 import type { ResolvedConfig } from '../src/types.js';
 import { BackgroundJobManager } from '../src/web/server/background-jobs.js';
 import { createWebApp } from '../src/web/server/server.js';
@@ -173,6 +177,247 @@ describe('intelligence tools', () => {
         currency.code.map((bucket) => bucket.id),
       ),
     ).not.toContain('FIXED_INCOME / CDB / CDB2');
+  });
+
+  it('presents investment cents exactly once as formatted currency evidence', async () => {
+    const db = openDb();
+    const resolved = await scopedConfig();
+    const scope = resolveReportQueryScope(resolved, 'weekly', {
+      timeZone: 'UTC',
+      period: { start: '2026-08-10', end: '2026-08-16' },
+    });
+    const briefing = buildReportBriefing(db, resolved, scope);
+    const investments = briefing.investments;
+    if (investments.availability !== 'included') throw new Error('Expected unrestricted fixture');
+    const result = executeScopedIntelligenceTool(
+      {
+        db,
+        resolved,
+        scope,
+        briefing: {
+          ...briefing,
+          investments: {
+            ...investments,
+            materialChanges: [
+              {
+                currency: 'BRL',
+                dimension: 'type',
+                id: 'fixed',
+                label: 'Fixed income',
+                kind: 'changed',
+                currentCents: 12000050,
+                previousCents: 20000050,
+                deltaCents: -8000000,
+                percent: -40,
+              },
+            ],
+          },
+        },
+      },
+      'briefing',
+      {},
+    );
+    expect(result).toMatchObject({
+      investments: {
+        formattedChanges: [
+          { current: 'R$ 120.000,50', previous: 'R$ 200.000,50', delta: '-R$ 80.000,00' },
+        ],
+      },
+    });
+  });
+
+  it('makes investments beyond the first page available for maturity analysis', async () => {
+    const db = openDb();
+    const resolved = await scopedConfig();
+    const insert = db.prepare(
+      `INSERT INTO investments (id, connection_item_id, name, currency, raw_json, synced_at, due_date) VALUES (?, 'item-1', ?, 'BRL', '{}', '2026-08-16T00:00:00.000Z', '2026-09-30')`,
+    );
+    for (let i = 0; i < 51; i += 1) {
+      const id = `holding-${String(i).padStart(2, '0')}`;
+      insert.run(id, id);
+    }
+    const ctx = { db, resolved, timeZone: 'UTC' };
+    expect(executeIntelligenceTool(ctx, 'weekly', 'list_investments', {})).toMatchObject({
+      result: { total: 51, truncated: true, cap: 50, offset: 0 },
+    });
+    expect(
+      executeIntelligenceTool(ctx, 'weekly', 'list_investments', { offset: 50 }),
+    ).toMatchObject({
+      result: { total: 51, truncated: false, rows: [{ id: 'holding-50', dueDate: '2026-09-30' }] },
+    });
+  });
+
+  it('pages dated investment movements with decimal provider semantics and taxes', async () => {
+    const db = openDb();
+    const resolved = await scopedConfig();
+    db.prepare(`INSERT INTO investments (id, connection_item_id, name, currency, raw_json, synced_at)
+      VALUES ('fund', 'item-1', 'Fund', 'BRL', '{}', '2026-08-16T00:00:00.000Z')`).run();
+    const insert =
+      db.prepare(`INSERT INTO investment_transactions (id, investment_id, occurred_at, type, amount_cents, currency, raw_json, synced_at)
+      VALUES (?, 'fund', ?, 'SELL', 125000, 'BRL', ?, '2026-08-16T00:00:00.000Z')`);
+    const raw = JSON.stringify({
+      description: 'Rendimento',
+      movementType: 'DEBIT',
+      tradeDate: '2026-08-10',
+      value: '0.00',
+      netAmount: '1250.00',
+      expenses: { incomeTax: '15.50', iof: '32.25' },
+    });
+    insert.run('start', '2026-08-10T00:00:00.000Z', raw);
+    insert.run('end', '2026-08-16T00:00:00.000Z', raw);
+    insert.run('outside', '2026-08-09T00:00:00.000Z', raw);
+    const context = {
+      db,
+      resolved,
+      timeZone: 'America/Sao_Paulo',
+      period: { start: '2026-08-10', end: '2026-08-16' },
+    };
+    const first = executeIntelligenceTool(context, 'weekly', 'investment_activity', { limit: 1 });
+    expect(first).toMatchObject({
+      result: {
+        total: 2,
+        truncated: true,
+        rows: [
+          {
+            id: 'end',
+            amountCents: 125000,
+            amount: 'R$ 1.250,00',
+            description: 'Rendimento',
+            type: 'SELL',
+            providerNetAmount: '1250.00',
+            providerValue: '0.00',
+            providerIncomeTax: '15.50',
+            providerIof: '32.25',
+          },
+        ],
+      },
+    });
+    expect(
+      executeIntelligenceTool(context, 'weekly', 'investment_activity', { limit: 1, offset: 1 }),
+    ).toMatchObject({ result: { total: 2, truncated: false, rows: [{ id: 'start' }] } });
+    expect(
+      executeIntelligenceTool(
+        { ...context, resolved: await scopedConfig({ accountIds: ['acct-1'] }) },
+        'weekly',
+        'investment_activity',
+        {},
+      ),
+    ).toMatchObject({ result: { availability: 'excluded-account-scope', rows: [] } });
+    expect(() =>
+      executeIntelligenceTool(context, 'weekly', 'investment_activity', {
+        startDate: '1900-01-01',
+      }),
+    ).toThrow('Unexpected tool argument');
+  });
+
+  it('compares instrument distributions across months and exposes linked funding without making it income', async () => {
+    const db = openDb();
+    const resolved = await scopedConfig();
+    db.exec(`INSERT INTO investments (id, connection_item_id, name, code, currency, raw_json, synced_at)
+      VALUES ('fund11', 'item-1', 'FUND11', 'FUND11', 'BRL', '{}', '2026-08-16')`);
+    const insert = db.prepare(`INSERT INTO investment_transactions
+      (id, investment_id, occurred_at, type, amount_cents, currency, raw_json, synced_at)
+      VALUES (?, 'fund11', ?, 'SELL', ?, 'BRL', '{"description":"Rendimento"}', '2026-08-16')`);
+    insert.run('previous', '2026-07-15', 10000);
+    insert.run('current', '2026-08-15', 12000);
+    insert.run('future', '2026-09-15', 99999);
+    insertTransaction(db, 'funding', '2026-09-01T01:00:00Z', -11000);
+    insertTransaction(db, 'bank-previous', '2026-07-15T15:00:00Z', 10000);
+    insertTransaction(db, 'bank-current', '2026-08-15T15:00:00Z', 12000);
+    db.prepare(
+      "UPDATE transactions SET description='Entrada COR RENDIMENTO FUND11' WHERE id LIKE 'bank-%'",
+    ).run();
+    insertTransaction(db, 'redemption', '2026-08-31T15:00:00Z', 11500);
+    db.prepare(
+      "UPDATE transactions SET payment_type='RESGATE_APLIC_FINANCEIRA' WHERE id='redemption'",
+    ).run();
+    db.exec(`INSERT INTO transfer_groups (id,kind,confidence,created_at)
+      VALUES ('own', 'internal_transfer', 1, '2026-08-31');
+      INSERT INTO transfer_group_members (group_id,entry_type,entry_id,role)
+      VALUES ('own','transaction','funding','source')`);
+    const response = executeIntelligenceTool(
+      {
+        db,
+        resolved,
+        timeZone: 'America/Sao_Paulo',
+        period: { start: '2026-08-01', end: '2026-08-31' },
+      },
+      'weekly',
+      'investment_activity',
+      { limit: 1 },
+    );
+    expect(response).toMatchObject({
+      result: {
+        total: 1,
+        monthlyInstrumentHistory: [
+          { month: '2026-08', code: 'FUND11', amountCents: 12000 },
+          { month: '2026-07', code: 'FUND11', amountCents: 10000 },
+        ],
+        bankDistributionHistory: [
+          { month: '2026-08', description: 'Entrada COR RENDIMENTO FUND11', amountCents: 12000 },
+          { month: '2026-07', description: 'Entrada COR RENDIMENTO FUND11', amountCents: 10000 },
+        ],
+        bankRedemptionSettlements: [
+          { id: 'redemption', amountCents: 11500, href: '#/transaction/redemption' },
+        ],
+        linkedTransfers: [
+          {
+            id: 'funding',
+            date: '2026-08-31',
+            amountCents: -11000,
+            groupId: 'own',
+            href: '#/transaction/funding',
+          },
+        ],
+      },
+    });
+    db.close();
+  });
+
+  it('summarizes the whole investment period even when only one movement is paged', async () => {
+    const db = openDb();
+    const resolved = await scopedConfig();
+    db.exec(`INSERT INTO investments
+      (id, connection_item_id, name, type, subtype, code, currency, raw_json, synced_at)
+      VALUES
+      ('cdb', 'item-1', 'CDB', 'FIXED_INCOME', 'CDB', 'CDB1', 'BRL', '{}', '2026-08-16'),
+      ('fund', 'item-1', 'Fund', 'EQUITY', 'REAL_ESTATE_FUND', 'FUND1', 'BRL', '{}', '2026-08-16')`);
+    const insert = db.prepare(`INSERT INTO investment_transactions
+      (id, investment_id, occurred_at, type, amount_cents, currency, raw_json, synced_at)
+      VALUES (?, ?, ?, ?, ?, 'BRL', ?, '2026-08-16')`);
+    insert.run('buy1', 'cdb', '2026-08-10', 'BUY', 1000000, '{}');
+    insert.run('buy2', 'cdb', '2026-08-11', 'BUY', 2000000, '{}');
+    insert.run('buy3', 'cdb', '2026-08-12', 'BUY', 1500000, '{}');
+    insert.run('redeem', 'cdb', '2026-08-13', 'SELL', 2500000, '{}');
+    insert.run(
+      'distribution',
+      'fund',
+      '2026-08-14',
+      'SELL',
+      125000,
+      '{"description":" Rendimento "}',
+    );
+    insert.run('unknown', 'fund', '2026-08-15', 'SELL', 1200, '{}');
+    insert.run('outside', 'cdb', '2026-08-09', 'BUY', 99999999, '{}');
+    const result = executeIntelligenceTool(
+      { db, resolved, timeZone: 'UTC', period: { start: '2026-08-10', end: '2026-08-16' } },
+      'weekly',
+      'investment_activity',
+      { limit: 1 },
+    );
+    expect(result).toMatchObject({
+      result: {
+        total: 6,
+        truncated: true,
+        rows: [{ id: 'unknown' }],
+        summary: [
+          { movementKind: 'distribution', count: 1, amountCents: 125000, instruments: 'FUND1' },
+          { movementKind: 'purchase', count: 3, knownAmounts: 3, amountCents: 4500000 },
+          { movementKind: 'redemption', count: 1, amountCents: 2500000 },
+          { movementKind: 'unclassified', count: 1, amountCents: 1200 },
+        ],
+      },
+    });
   });
 
   it('enforces the report period, amount floor, caps, and classification source', async () => {
@@ -579,6 +824,28 @@ describe('intelligence tools', () => {
     expect(response.result.rows).toEqual([
       expect.objectContaining({ key: 'local-groceries', transactionCount: 2 }),
     ]);
+  });
+
+  it('retains two-year recurrence evidence even with rareLookbackYears set to zero', async () => {
+    const db = openDb();
+    const base = await scopedConfig();
+    const resolved = {
+      ...base,
+      config: {
+        ...base.config,
+        intelligence: { ...base.config.intelligence, rareLookbackYears: 0 },
+      },
+    };
+    insertTransaction(db, 'history-anchor', '2026-08-12T12:00:00.000Z', 500_000);
+    insertTransaction(db, 'quarterly-peer', '2025-11-12T12:00:00.000Z', 450_000);
+    insertTransaction(db, 'old-peer', '2024-05-12T12:00:00.000Z', 400_000);
+    const response = executeIntelligenceTool(
+      { db, resolved, now: new Date('2026-08-21T12:00:00Z'), timeZone: 'UTC' },
+      'weekly',
+      'investigate_transaction_history',
+      { transactionId: 'history-anchor' },
+    ) as { result: { rows: readonly { id: string }[] } };
+    expect(response.result.rows.map((row) => row.id)).toEqual(['quarterly-peer']);
   });
 
   it('separates same-account recurrence from shared-counterparty recurrence', async () => {

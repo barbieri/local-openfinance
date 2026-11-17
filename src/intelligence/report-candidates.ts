@@ -54,6 +54,7 @@ function buildOffsetCandidates(input: CandidateBuildInput): readonly ReportCandi
         !consumed.has(income.id) &&
         income.cents === expense.cents &&
         income.account === expense.account &&
+        normalizeCompare(income.party) === normalizeCompare(expense.party) &&
         Math.abs(daysBetween(expense.date, income.date)) <= 7,
     );
     if (!match || expense.cents < Math.max(input.floorCents, 10_000)) continue;
@@ -66,6 +67,10 @@ function buildOffsetCandidates(input: CandidateBuildInput): readonly ReportCandi
       amount: formatMoney(expense.cents, input.language, input.currency),
       signal: 'unusual',
       transactionIds: [expense.id, match.id],
+      transactionLinks: [
+        { id: expense.id, href: expense.href },
+        { id: match.id, href: match.href },
+      ],
       profileRefs: [],
       evidence: [
         `Exact opposite amounts in the same account within seven days: ${expense.date} and ${match.date}.`,

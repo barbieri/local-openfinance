@@ -63,6 +63,23 @@ describe('intelligence report email', () => {
     expect(JSON.stringify(message)).not.toContain('REPORT_SMTP_PASSWORD');
   });
 
+  it('retains aligned newest-first table cells when Gmail removes head CSS', () => {
+    const message = buildReportEmailMessage(smtp, {
+      ...content,
+      html: '<table class="report-table"><thead><tr><th>Metric</th><th>2026-09</th><th>2026-10</th></tr></thead><tbody><tr><th>Income</th><td class="report-table-value report-table-negative">100</td><td class="report-table-value report-table-positive">200</td></tr></tbody></table>',
+    });
+    const body = String(message.html).replace(/<head>[\s\S]*?<\/head>/u, '');
+    expect(body.indexOf('2026-10')).toBeLessThan(body.indexOf('2026-09'));
+    expect(body).toMatch(
+      /<th style="[^"]*border:1px solid #d8dee8;[^"]*padding:8px;[^"]*background-color:#eef2ff;/u,
+    );
+    expect(body).toMatch(
+      /<td class="report-table-value report-table-positive" style="[^"]*text-align:right;[^"]*color:#16a34a;">200<\/td>/u,
+    );
+    expect(body.indexOf('>200</td>')).toBeLessThan(body.indexOf('>100</td>'));
+    expect(body).not.toContain('var(--');
+  });
+
   it('renders the required alternative text for every inline image', () => {
     const message = buildReportEmailMessage(smtp, {
       ...content,

@@ -610,13 +610,13 @@ describe('intelligence PNG charts', () => {
     const table = buildMonthlyComparisonTable(monthly);
 
     expect(table).toContain(
-      '<th>Balanço do mês</th><td class="report-table-value report-table-positive">R$ 20,00</td><td class="report-table-value report-table-positive">R$ 20,00</td><td class="report-table-value report-table-negative">-R$ 10,00</td>',
+      '<th>Balanço do mês</th><td class="report-table-value report-table-negative">-R$ 10,00</td><td class="report-table-value report-table-positive">R$ 20,00</td><td class="report-table-value report-table-positive">R$ 20,00</td>',
     );
     expect(table).toContain(
-      '<th>Rendimentos MoM</th><td class="report-table-value">—</td><td class="report-table-value report-table-positive">+20,0%</td><td class="report-table-value report-table-negative">-66,7%</td>',
+      '<th>Rendimentos MoM</th><td class="report-table-value report-table-negative">-66,7%</td><td class="report-table-value report-table-positive">+20,0%</td><td class="report-table-value">—</td>',
     );
     expect(table).toContain(
-      '<th>Gastos MoM</th><td class="report-table-value">—</td><td class="report-table-value report-table-negative">+25,0%</td><td class="report-table-value report-table-positive">-50,0%</td>',
+      '<th>Gastos MoM</th><td class="report-table-value report-table-positive">-50,0%</td><td class="report-table-value report-table-negative">+25,0%</td><td class="report-table-value">—</td>',
     );
     const sanitized = sanitizeReportBodyHtml(table);
     expect(sanitized).toContain('report-table-positive');

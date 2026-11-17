@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { saveEntryAnnotation } from '../src/annotation/store.js';
 import { loadConfig } from '../src/config/load-config.js';
 import { migrateDatabase } from '../src/db/migrate.js';
+import { buildMonthlyReview } from '../src/intelligence/monthly-review.js';
 import {
   buildReportAnalysis,
   buildReportAnalysisPacket,
@@ -10,6 +11,7 @@ import {
   type ReportProfile,
   selectAnalysisProfiles,
 } from '../src/intelligence/report-analysis.js';
+import { collectReportEvidenceLinks } from '../src/intelligence/report-evidence-links.js';
 import { buildMonthlyComparisonTable } from '../src/intelligence/report-runner.js';
 import { resolveReportQueryScope } from '../src/intelligence/report-scope.js';
 import { resolveTaxonomyTreatment } from '../src/intelligence/report-taxonomy-policy.js';
@@ -458,8 +460,8 @@ describe('deterministic report analysis', () => {
   it('does not promote an aggregate neutralized by an offset or a negligible shared driver', async () => {
     const db = openDb();
     insertTransaction(db, 'historical', 'bank', '2026-06-10', -100_000, 'Historical purchase');
-    insertTransaction(db, 'offset-expense', 'bank', '2026-08-10', -800_000, 'Temporary out');
-    insertTransaction(db, 'offset-income', 'bank', '2026-08-13', 800_000, 'Temporary in');
+    insertTransaction(db, 'offset-expense', 'bank', '2026-08-10', -800_000, 'Temporary movement');
+    insertTransaction(db, 'offset-income', 'bank', '2026-08-13', 800_000, 'Temporary movement');
     insertTransaction(db, 'large-driver', 'card', '2026-08-12', 500_000, 'Large accessory');
     insertTransaction(db, 'minor-driver', 'card', '2026-08-12', 10_000, 'Minor accessory');
     for (const id of ['historical', 'offset-expense']) {
@@ -487,6 +489,10 @@ describe('deterministic report analysis', () => {
     const analysis = buildReportAnalysis({ db, resolved, scope, policy: { decisions: [] } });
 
     expect(analysis.candidates.some((item) => item.kind === 'offset')).toBe(true);
+    const links = new Set<string>();
+    collectReportEvidenceLinks(analysis, links, resolved.config.web.publicBaseUrl);
+    expect([...links].some((href) => href.endsWith('#/transaction/offset-expense'))).toBe(true);
+    expect([...links].some((href) => href.endsWith('#/transaction/offset-income'))).toBe(true);
     expect(analysis.candidates.some((item) => item.id === 'transaction:offset-expense')).toBe(
       false,
     );
@@ -523,6 +529,137 @@ describe('deterministic report analysis', () => {
 
     expect(analysis.candidates.some((candidate) => candidate.signal === 'within-range')).toBe(true);
     expect(analysis.mustReport).toEqual([]);
+  });
+
+  it('correlates historical income by accepted label across counterparty name variants', async () => {
+    const db = openDb();
+    for (const [id, date, amount, name] of [
+      ['base-1', '2025-09-12', 50_000, 'PIX Employer Ltd'],
+      ['base-2', '2025-10-12', 50_000, 'PIX Employer Ltd'],
+      ['base-3', '2025-12-12', 50_000, 'PIX Employer Ltd'],
+      ['old', '2026-02-12', 150_000, 'PIX Employer Ltd'],
+      ['prior', '2026-05-12', 200_000, 'Employer Ltd CNPJ'],
+      ['current', '2026-08-12', 250_000, 'Employer'],
+    ] as const) {
+      insertTransaction(db, id, 'bank', date, amount, name);
+      saveEntryAnnotation(db, {
+        entryType: 'transaction',
+        entryId: id,
+        labelIds: ['transport'],
+        source: 'suggested',
+      });
+    }
+    const resolved = await loadConfig('examples/expenses-config.json');
+    const scope = resolveReportQueryScope(resolved, 'monthly', {
+      timeZone: 'UTC',
+      period: { start: '2026-08-01', end: '2026-08-31' },
+    });
+    const packet = buildReportAnalysisPacket({ db, resolved, scope, policy: { decisions: [] } });
+    const history = buildMonthlyReview(packet.reportableFacts, scope, undefined).currencies[0]
+      ?.incomeLabelHistory[0];
+    expect(history?.recentLargerEventCadence).toMatchObject({
+      candidate: 'quarterly-topups',
+      observations: [
+        { month: '2026-02', cents: 150_000 },
+        { month: '2026-05', cents: 200_000 },
+        { month: '2026-08', cents: 250_000 },
+      ],
+    });
+    expect(history?.months.map(({ month, cents }) => ({ month, cents }))).toEqual([
+      { month: '2025-09', cents: 50_000 },
+      { month: '2025-10', cents: 50_000 },
+      { month: '2025-12', cents: 50_000 },
+      { month: '2026-02', cents: 150_000 },
+      { month: '2026-05', cents: 200_000 },
+      { month: '2026-08', cents: 250_000 },
+    ]);
+  });
+
+  it('bounds historical source evidence and preserves confirmed accepted provenance', async () => {
+    const db = openDb();
+    for (let index = 0; index < 60; index++) {
+      insertTransaction(db, `income-${index}`, 'bank', '2026-08-12', 50_000 + index, 'Employer');
+      saveEntryAnnotation(db, {
+        entryType: 'transaction',
+        entryId: `income-${index}`,
+        categoryId: 'purchases',
+        source: 'suggested',
+      });
+    }
+    const resolved = await loadConfig('examples/expenses-config.json');
+    const scope = resolveReportQueryScope(resolved, 'monthly', {
+      timeZone: 'UTC',
+      period: { start: '2026-08-01', end: '2026-08-31' },
+    });
+    const packet = buildReportAnalysisPacket({ db, resolved, scope, policy: { decisions: [] } });
+    const source = buildMonthlyReview(packet.reportableFacts, scope, undefined).currencies[0]
+      ?.incomeSourceHistory[0];
+    expect(source).toMatchObject({ total: 60, truncated: true, sourceFirstObserved: '2026-08-12' });
+    expect(source?.events).toHaveLength(48);
+    expect(source?.events.every((event) => event.classification === 'accepted-suggestion')).toBe(
+      true,
+    );
+    expect(source?.events.reduce((min, event) => Math.min(min, event.cents), Infinity)).toBe(
+      50_012,
+    );
+  });
+
+  it('keeps monthly totals and stable drivers available outside anomaly candidates', async () => {
+    const db = openDb();
+    insertTransaction(db, 'prior-food', 'bank', '2026-07-12', -10_000, 'Food');
+    insertTransaction(db, 'current-food', 'bank', '2026-08-12', -20_000, 'Food');
+    insertTransaction(db, 'prior-pay', 'bank', '2026-07-12', 50_000, 'Employer');
+    insertTransaction(db, 'current-pay', 'bank', '2026-08-12', 60_000, 'Employer');
+    const resolved = await loadConfig('examples/expenses-config.json');
+    const scope = resolveReportQueryScope(resolved, 'monthly', {
+      timeZone: 'UTC',
+      period: { start: '2026-08-01', end: '2026-08-31' },
+    });
+    const packet = buildReportAnalysisPacket({ db, resolved, scope, policy: { decisions: [] } });
+    const review = buildMonthlyReview(packet.reportableFacts, scope, undefined);
+    expect(review.previousPeriod).toEqual({ start: '2026-07-01', end: '2026-07-31' });
+    expect(review.currencies[0]?.current).toEqual({
+      transactions: 2,
+      expenseCents: 20_000,
+      incomeCents: 60_000,
+      refundCents: 0,
+      cashSurplusCents: 40_000,
+    });
+    expect(review.currencies[0]?.previous.cashSurplusCents).toBe(40_000);
+    expect(review.currencies[0]?.cashSurplusChange).toMatchObject({ deltaCents: 0, ratio: '+0%' });
+    expect(review.currencies[0]?.incomeSources.rows[0]).toMatchObject({
+      name: 'Employer',
+      currentCents: 60_000,
+      previousCents: 50_000,
+      deltaCents: 10_000,
+      deltaRatio: 0.2,
+    });
+    expect(review.investmentValuation).toContain('not period-end holdings');
+    const table = buildMonthlyComparisonTable(packet.analysis);
+    expect(table.indexOf('<th>2026-08</th>')).toBeLessThan(table.indexOf('<th>2026-07</th>'));
+    const incomeRow = table.match(/<tr><th>Rendimentos<\/th>(.*?)<\/tr>/u)?.[1] ?? '';
+    expect(incomeRow.indexOf('600,00')).toBeLessThan(incomeRow.indexOf('500,00'));
+  });
+
+  it('compares cash surplus with refunds in both periods before formatting the percentage', async () => {
+    const db = openDb();
+    insertTransaction(db, 'prior-income', 'bank', '2026-09-12', 100_000, 'Employer');
+    insertTransaction(db, 'prior-expense', 'bank', '2026-09-12', -90_000, 'Expenses');
+    insertTransaction(db, 'prior-refund', 'card', '2026-09-12', -1_000, 'Refund');
+    insertTransaction(db, 'income', 'bank', '2026-10-12', 200_000, 'Employer');
+    insertTransaction(db, 'expense', 'bank', '2026-10-12', -80_000, 'Expenses');
+    insertTransaction(db, 'refund', 'card', '2026-10-12', -5_000, 'Refund');
+    const resolved = await loadConfig('examples/expenses-config.json');
+    const scope = resolveReportQueryScope(resolved, 'monthly', {
+      timeZone: 'UTC',
+      period: { start: '2026-10-01', end: '2026-10-31' },
+    });
+    const packet = buildReportAnalysisPacket({ db, resolved, scope, policy: { decisions: [] } });
+    const review = buildMonthlyReview(packet.reportableFacts, scope, undefined);
+    expect(review.currencies[0]?.cashSurplusChange).toMatchObject({
+      deltaCents: 114_000,
+      ratio: '+1.036,36%',
+    });
   });
 
   it('flows the global language into generated table text', async () => {
@@ -884,6 +1021,19 @@ describe('deterministic report analysis', () => {
     expect(result.analysis.excluded.portfolio).toBe(2);
     expect(result.analysis.chart.at(-1)?.expenseCents).toBe(10_000);
     expect(result.reportableFacts.map((fact) => fact.id)).toEqual(['ordinary']);
+  });
+
+  it('does not call unrelated equal-amount counterparties an economic offset', async () => {
+    const db = openDb();
+    insertTransaction(db, 'unrelated-expense', 'bank', '2026-08-10', -12_000, 'Music lessons');
+    insertTransaction(db, 'unrelated-income', 'bank', '2026-08-13', 12_000, 'Used clothing sale');
+    const resolved = await loadConfig('examples/expenses-config.json');
+    const scope = resolveReportQueryScope(resolved, 'monthly', {
+      timeZone: 'UTC',
+      period: { start: '2026-08-01', end: '2026-08-31' },
+    });
+    const analysis = buildReportAnalysis({ db, resolved, scope, policy: { decisions: [] } });
+    expect(analysis.candidates.some((candidate) => candidate.kind === 'offset')).toBe(false);
   });
 
   it('does not pair equal amounts across accounts or distant dates as compensation', async () => {

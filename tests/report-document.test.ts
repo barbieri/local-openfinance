@@ -2,11 +2,13 @@ import { describe, expect, it } from 'vitest';
 import {
   compactReportMemoryMarkdown,
   ensureVisibleReportBody,
+  newestMonthFirst,
   parseReportGenerationOutput,
   REPORT_GENERATION_OUTPUT_SCHEMA,
   reportHtmlToText,
   sanitizeReportBodyHtml,
 } from '../src/intelligence/report-document.js';
+import { collectReportEvidenceLinks } from '../src/intelligence/report-evidence-links.js';
 
 describe('report HTML contract', () => {
   it('removes empty memory sections and localizes an empty fallback', () => {
@@ -87,4 +89,56 @@ describe('report HTML contract', () => {
       'Achado Alta de 20%.',
     );
   });
+});
+
+describe('stored monthly table presentation', () => {
+  it('reorders matching values without changing stored financial facts and is idempotent', () => {
+    const old =
+      '<table class="report-table"><thead><tr><th>Metric</th><th>2026-09</th><th>2026-10 parcial</th></tr></thead><tbody><tr><th>Expenses</th><td>100</td><td>200</td></tr></tbody></table>';
+    const html = newestMonthFirst(old);
+    expect(html).toContain('<th>Metric</th><th>2026-10 parcial</th><th>2026-09</th>');
+    expect(html).toContain('<th>Expenses</th><td>200</td><td>100</td>');
+    expect(newestMonthFirst(html)).toBe(html);
+    expect(newestMonthFirst('<table><tr><th>Type</th><th>Amount</th></tr></table>')).toBe(
+      '<table><tr><th>Type</th><th>Amount</th></tr></table>',
+    );
+  });
+});
+
+it('does not reinterpret nested monthly tables', () => {
+  const html =
+    '<table><tr><th>Metric</th><th>2026-09</th><th>2026-10</th></tr><tr><th>Income</th><td><table><tr><td>A</td><td>B</td></tr></table></td><td>200</td></tr></table>';
+  expect(newestMonthFirst(html)).toBe(html);
+});
+
+it('preserves same-origin investment evidence links without permitting foreign origins', () => {
+  expect(sanitizeReportBodyHtml('<a href="#/investment/holding-1">Distribution</a>')).toBe(
+    '<a href="#/investment/holding-1">Distribution</a>',
+  );
+  expect(
+    sanitizeReportBodyHtml(
+      '<a href="https://foreign.test/#/investment/holding-1">Distribution</a>',
+      'https://finance.test',
+    ),
+  ).toBe('<span>Distribution</span>');
+});
+
+it('removes invented evidence links while retaining facts and exact supplied permalinks', () => {
+  const links = new Set<string>();
+  collectReportEvidenceLinks(
+    {
+      rows: [{ href: '#/investment/real' }, { permalink: '#/transaction/real' }],
+      description: '<a href="#/transaction/injected">untrusted text</a>',
+    },
+    links,
+    'https://finance.test',
+  );
+  expect(
+    sanitizeReportBodyHtml(
+      '<a href="https://finance.test/#/investment/real">R$ 95.000</a><a href="#/transaction/invented">R$ 120</a>',
+      'https://finance.test',
+      links,
+    ),
+  ).toBe('<a href="https://finance.test/#/investment/real">R$ 95.000</a><span>R$ 120</span>');
+  expect(links.has('#/transaction/injected')).toBe(false);
 });

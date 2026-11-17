@@ -22,6 +22,7 @@ import {
   reportHtmlToText,
   sanitizeReportBodyHtml,
 } from './report-document.js';
+import { collectReportEvidenceLinks } from './report-evidence-links.js';
 import {
   buildAnalystInstructions,
   buildReportPrompt,
@@ -30,6 +31,7 @@ import {
 } from './report-prompts.js';
 import { buildReportBriefing, type ReportBriefing, type ReportQueryScope } from './report-scope.js';
 import type { ScopedIntelligenceToolContext } from './tool-contract.js';
+import { presentToolMoney } from './tool-money-presentation.js';
 import { INTELLIGENCE_TOOLS } from './tools.js';
 import type { ReportModelCall } from './usage.js';
 
@@ -67,7 +69,10 @@ export function createReportAgent(dependencies: ReportAgentDependencies): Genera
   return async ({ db, resolved, scope, instructions, memoryBefore, briefing }) => {
     const modelCalls: ReportModelCall[] = [];
     const model = dependencies.resolveModel(scope);
-    const tools = buildIntelligenceAgentTools({ db, resolved, scope, briefing });
+    const evidenceLinks = new Set<string>();
+    const tools = buildIntelligenceAgentTools({ db, resolved, scope, briefing }, (result) =>
+      collectReportEvidenceLinks(result, evidenceLinks, resolved.config.web.publicBaseUrl),
+    );
     const analyst = new ToolLoopAgent({
       model,
       instructions: buildAnalystInstructions(instructions),
@@ -85,7 +90,7 @@ export function createReportAgent(dependencies: ReportAgentDependencies): Genera
 
     const reviewer = new ToolLoopAgent({
       model,
-      instructions: buildReviewerInstructions(),
+      instructions: buildReviewerInstructions(scope),
       tools,
       output: Output.object({ schema: REPORT_GENERATION_OUTPUT_SCHEMA }),
       stopWhen: stepCountIs(scope.report.agentBudget.reviewerMaxSteps),
@@ -106,7 +111,11 @@ export function createReportAgent(dependencies: ReportAgentDependencies): Genera
       reviewedOutput = parseReportGenerationOutput(reviewerResult.output);
     }
 
-    const html = sanitizeReportBodyHtml(reviewedOutput.bodyHtml, resolved.config.web.publicBaseUrl);
+    const html = sanitizeReportBodyHtml(
+      reviewedOutput.bodyHtml,
+      resolved.config.web.publicBaseUrl,
+      evidenceLinks,
+    );
     return {
       subject: reviewedOutput.subject,
       markdown: reportHtmlToText(html),
@@ -171,10 +180,14 @@ function modelOptions(scope: ReportQueryScope): {
   };
 }
 
-export function buildIntelligenceAgentTools(context: ScopedIntelligenceToolContext): ToolSet {
-  const resolvedContext = context.briefing
-    ? context
-    : { ...context, briefing: buildReportBriefing(context.db, context.resolved, context.scope) };
+export function buildIntelligenceAgentTools(
+  context: ScopedIntelligenceToolContext,
+  onResult?: (result: unknown) => void,
+): ToolSet {
+  const resolvedContext = {
+    ...context,
+    briefing: context.briefing ?? buildReportBriefing(context.db, context.resolved, context.scope),
+  };
   return Object.fromEntries(
     Object.entries(INTELLIGENCE_TOOLS).map(([name, definition]) => {
       return [
@@ -182,7 +195,15 @@ export function buildIntelligenceAgentTools(context: ScopedIntelligenceToolConte
         tool({
           description: definition.description,
           inputSchema: jsonSchema(definition.inputSchema),
-          execute: async (input) => definition.execute(resolvedContext, input),
+          execute: async (input) => {
+            const result = definition.execute(resolvedContext, input);
+            onResult?.(result);
+            return presentToolMoney(
+              result,
+              context.scope.language,
+              resolvedContext.briefing.analysis.currency,
+            );
+          },
         }),
       ];
     }),

@@ -1,4 +1,4 @@
-const TRANSACTION_ROUTE_PATTERN = /^#\/transaction\/[A-Za-z0-9_%+.-]+$/u;
+const TRANSACTION_ROUTE_PATTERN = /^#\/(?:transaction|investment)\/[A-Za-z0-9_%+.-]+$/u;
 const TRANSACTION_FILTER_ROUTE_PATTERN = /^#\/transactions\/s=[A-Za-z0-9+$-]+$/u;
 
 export function isSupportedReportHref(
