@@ -26,7 +26,7 @@ export function SidebarSection({
         <MdExpandMore
           aria-hidden
           className={clsx(
-            'size-4 shrink-0 text-muted-foreground transition-transform',
+            'size-4 shrink-0 text-muted-foreground motion-safe:transition-transform',
             open && 'rotate-180',
           )}
         />

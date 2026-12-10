@@ -286,3 +286,22 @@ The published package includes both `dist/bundle` and `dist/client` so
 return JSON 404; missing client assets yield a plain 404 for SPA routes.
 
 Mockups live in `docs/web-mockups/index.html`.
+
+## Native UI preferences and dialogs
+
+The banking shell follows the system color scheme. Root `.light` or
+`data-theme="light"` forces light; `.dark` or `data-theme="dark"` forces dark.
+Dark wins conflicting explicit overrides, as it does in report styles.
+Report palette tokens remain independently scoped to `.gustavo-report`.
+Tailwind dark utilities and notifications follow the same root overrides and
+react to system preference or root marker changes.
+Spatial transitions and progress spinner rotation run only without a reduced
+motion preference. Progress text remains visible without rotation.
+The root reserves the scrollbar gutter to avoid horizontal layout shifts.
+
+Shared dialogs use native `showModal()` whenever `open` becomes true, including
+a mounted false-to-true transition. Closing or unmounting releases native focus
+containment and restores focus to the invoking control. Each dialog has its own
+heading id. `preventClose` blocks Escape and disables the close button. Native
+modal and backdrop scroll containment plus a root CSS lock while any modal is
+open replace per-dialog body overflow mutation.

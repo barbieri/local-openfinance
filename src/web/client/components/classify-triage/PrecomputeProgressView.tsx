@@ -39,7 +39,7 @@ export function PrecomputeProgressView({
     <div className="space-y-2 rounded-lg border border-border bg-muted/30 p-4 font-mono text-sm">
       {running && (
         <div className="flex items-center gap-2 text-cyan-700 dark:text-cyan-400">
-          <MdSync className="size-5 animate-spin" />
+          <MdSync className="size-5 motion-safe:animate-spin" />
           <span>{t('triage.precomputeRunning')}</span>
         </div>
       )}

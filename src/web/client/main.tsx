@@ -1,9 +1,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Toaster } from 'sonner';
 import 'sonner/dist/styles.css';
 import { App } from './App.js';
+import { AppToaster } from './components/ui/AppToaster.js';
 import { initI18n } from './lib/i18n.js';
 import { AppNavigationProvider } from './lib/navigation.js';
 import './theme/banking.css';
@@ -25,7 +25,7 @@ void initI18n().then(() => {
       <QueryClientProvider client={queryClient}>
         <AppNavigationProvider>
           <App />
-          <Toaster position="bottom-right" duration={10_000} closeButton richColors />
+          <AppToaster />
         </AppNavigationProvider>
       </QueryClientProvider>
     </StrictMode>,

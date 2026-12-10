@@ -271,7 +271,10 @@ export function CreditCardsPage() {
                 }
               >
                 <MdExpandMore
-                  className={clsx('size-5 shrink-0 transition-transform', !isOpen && '-rotate-90')}
+                  className={clsx(
+                    'size-5 shrink-0 motion-safe:transition-transform',
+                    !isOpen && '-rotate-90',
+                  )}
                 />
                 <span className="min-w-0 flex-1 font-medium">
                   <span className="block truncate">{String(card.display_name ?? card.name)}</span>
