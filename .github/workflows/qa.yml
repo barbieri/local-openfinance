@@ -17,17 +17,43 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Detect documentation-only changes
+        id: scope
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
+            if git diff --no-renames --name-only -z "$BASE_SHA" HEAD > "$RUNNER_TEMP/qa-files"; then
+              node scripts/ci-scope.mjs < "$RUNNER_TEMP/qa-files" >> "$GITHUB_OUTPUT"
+            else
+              echo 'qa_required=true' >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo 'qa_required=true' >> "$GITHUB_OUTPUT"
+          fi
 
       - uses: pnpm/action-setup@v6
+        if: steps.scope.outputs.qa_required != 'false'
 
       - uses: actions/setup-node@v7
+        if: steps.scope.outputs.qa_required != 'false'
         with:
           node-version-file: .nvmrc
           cache: pnpm
 
       - run: pnpm install --frozen-lockfile
+        if: steps.scope.outputs.qa_required != 'false'
 
       - name: Run QA
-        run: pnpm run qa
+        run: |
+          if [[ "$QA_REQUIRED" == 'false' ]]; then
+            echo 'Only README/spec reference documentation changed; full QA is not required.'
+          else
+            pnpm run qa
+          fi
         env:
           CI: true
+          QA_REQUIRED: ${{ steps.scope.outputs.qa_required }}
