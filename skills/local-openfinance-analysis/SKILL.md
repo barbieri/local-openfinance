@@ -7,7 +7,7 @@ description: >
   category, or inspect transactions, investments, loans, credit-card bills,
   or pending classification triage. Documents the schema (transactions,
   annotations/labels, investments, credit cards, loans, triage) and
-  enforces read-only access with the correct money, timezone, and
+  requires read-only connections with the correct money, timezone, and
   soft-delete conventions.
 ---
 
@@ -21,26 +21,31 @@ description: >
 - Never run INSERT/UPDATE/DELETE/DROP/ALTER/VACUUM or write-mode PRAGMAs
   on the live file. Data changes belong to the app's own CLI commands
   (`classify`, `label-*`, `link-accounts`, `detect-transfers`, `sync`).
-- Never copy a live WAL database with plain `cp` of the `.sqlite`; use the
-  app's `maintain` backup or `VACUUM INTO`.
+- For a requested snapshot of a live WAL database, use the SQLite backup API
+  through a read-only source connection. Plain `cp` of the `.sqlite` omits
+  committed WAL data. Do not invoke writable maintenance just to analyze data.
 - Locate the database via the topic config: `storage.databasePath`
   (default `openfinance.sqlite` beside the config). It is gitignored and
   may be a symlink to the live DB; follow it read-only.
-- For lookups prefer the app CLI over manual SQL — it resolves display
-  names, translations, and date shortcuts, and list commands are pure
-  local reads. See "CLI commands" below.
+- For live analysis, use read-only SQLite directly, such as
+  `new DatabaseSync(path, { readOnly: true })`. App CLI list commands are not
+  read-only access paths. Their shared startup configures WAL, applies
+  migrations, adopts reports, backfills document keys, and rebuilds FTS.
+  `check-database` also opens read-write even without repair flags.
+  See `src/db/connection.ts` and `src/commands/check-database.ts`.
 
-## CLI commands (prefer before manual SQL)
+## CLI commands (disposable database copies only)
 
 Run from the repo clone: `pnpm run local-openfinance:bundle <command>
 --config <path>`. This executes the prebuilt bundle
-(`dist/bundle/local-openfinance.mjs`) and is much faster than the tsx
-`local-openfinance` script; run `pnpm run build` first if the bundle is
-missing or stale. Every command needs `--config`; full reference lives in
-`specs/cli-commands.md` in the repo. List commands are pure local reads
-and safe; most other commands write or cost money.
+(`dist/bundle/local-openfinance.mjs`). Use these convenience commands only
+with a config pointing at an authorized disposable snapshot, not the live
+file. Do not build or run maintenance as a side effect of analysis.
+Every command needs `--config`; full reference lives in
+`specs/cli-commands.md` in the repo. Startup may write even when the command
+only displays query results. Other commands can also call APIs or models.
 
-Read-only lookups:
+Query-oriented commands, still with writable initialization:
 
 - `list-transactions` — grouped, oldest first. Filters: `--date`
   shortcuts (`today`, `this-week`, `this-month`, `YYYY`, `YYYY-MM`),
@@ -65,8 +70,8 @@ Read-only lookups:
 - `list-transfer-groups` — linked cross-account transfer groups.
 - `inspect-config` / `validate-config` — resolved or validated config
   JSON.
-- `check-database` — `PRAGMA quick_check`; read-only without
-  `--repair`/`--backup`/`--vacuum`.
+- `check-database` — `PRAGMA quick_check`, with writable shared initialization
+  even without `--repair`/`--backup`/`--vacuum`.
 
 List commands share `--limit`/`--offset` and field filters
 `--FIELD.OPERATOR=VALUE` (operators: `contains`, `eq`, `ne`, `lt`, `gt`,
@@ -240,5 +245,5 @@ for analysis): `credit-card-details` (live Banco MCP API call),
 4. Cross-check one figure (a single merchant total, or the stored
    `intelligence_runs` briefing for that period) before presenting.
 
-If no list command fits an analysis, fall back to read-only SQL against
-the tables above instead of ad-hoc scripts or writes.
+For live analysis, query the tables above through a read-only SQLite connection.
+Use CLI convenience commands only against an authorized disposable snapshot.

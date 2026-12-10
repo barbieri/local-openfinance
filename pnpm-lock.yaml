@@ -161,6 +161,9 @@ importers:
       '@types/sanitize-html':
         specifier: ^2.16.2
         version: 2.16.2
+      '@types/semver':
+        specifier: ^7.8.0
+        version: 7.8.0
       '@types/yargs':
         specifier: ^17.0.35
         version: 17.0.35
@@ -185,6 +188,9 @@ importers:
       react-doctor:
         specifier: ^0.9.23
         version: 0.9.23(@opentelemetry/core@2.12.1(@opentelemetry/api@1.9.1))(eslint@10.16.0(jiti@2.7.0)(supports-color@11.0.0))(react@19.3.1)(supports-color@11.0.0)
+      semver:
+        specifier: 7.8.6
+        version: 7.8.6
       tailwindcss:
         specifier: ^4.3.5
         version: 4.3.5
@@ -1849,6 +1855,9 @@ packages:
 
   '@types/sanitize-html@2.16.2':
     resolution: {integrity: sha512-kuAbgDCFv418flrp3z4o/4ufLA/5ovmXRH0L419iZCPGO7w00znjeDI5Wy/KZWNIBpDQc7hucCK+J5almB6FyA==}
+
+  '@types/semver@7.8.0':
+    resolution: {integrity: sha512-1mAINjtQCXXeLkJ9ehXkwOcBpqtLxiVtKhpUf83DdRNdQKV0iXZpaHYqRr7nj+wvxuJzoAmAwXI+sCNMv1CzLQ==}
 
   '@types/unist@2.0.11':
     resolution: {integrity: sha512-CmBKiL6NNo/OqgmMn95Fk9Whlp2mtvIv+KNpQKN2F4SjvrEesubTRWGYSg+BnWZOnlCaSTU1sMpsBOzgbYhnsA==}
@@ -5738,6 +5747,8 @@ snapshots:
   '@types/sanitize-html@2.16.2':
     dependencies:
       htmlparser2: 12.0.0
+
+  '@types/semver@7.8.0': {}
 
   '@types/unist@2.0.11': {}
 

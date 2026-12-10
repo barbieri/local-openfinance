@@ -60,115 +60,34 @@ Implementation roadmap: `PLAN.md`.
 
 ## Specification map
 
-Start with `specs/README.md` when changing application behavior.
-
-Key specs:
-
-- `specs/cli-commands.md` - user-facing CLI commands and shared flags.
-- `specs/config-and-validation.md` - JSON artifacts, config validation, and
-  prompt validation.
-- `specs/database-and-state.md` - SQLite state, migrations, and database
-  conventions.
-- `specs/sync-openfinance.md` - Banco MCP sync behavior and normalized fields.
-- `specs/llm-analysis.md` - report model provider behavior.
-- `specs/web-app.md` - shared web shell, security, i18n, formatting, and route
-  conventions.
-- `specs/web-transactions-tab.md` - Transactions tab.
-- `specs/web-credit-cards-tab.md` - Credit Cards tab.
-- `specs/web-investments-tab.md` - Investments tab.
-- `specs/web-loans-tab.md` - Loans tab.
-- `specs/web-accounts-tab.md` - Accounts tab.
-- `specs/web-connections-tab.md` - Connections tab.
-- `specs/web-categories-tab.md` - Categories tab.
-- `specs/web-labels-tab.md` - Labels tab.
-- `specs/web-classify-triage-tab.md` - Classify triage tab.
-- `specs/web-sync-tab.md` - Sync tab.
-- `specs/intelligence.md` - named reports, markdown memory, and Reports tab.
-- `specs/npm-publish.md` - package publishing behavior.
-
-Existing focused specs:
-
-- `specs/account-balance-over-time.md`
-- `specs/credit-card-statement-correlation.md`
-- `specs/investment-position-history.md`
-
-## Repository layout
-
-```text
-local-openfinance/
-├── banco-mcp-openapi.json     # Banco MCP REST contract
-├── schemas/                   # Ajv JSON Schemas
-├── specs/                     # Product and technical specifications
-├── skills/                    # Agent skills, installable with npx skills
-├── examples/                  # Topic configs and prompt directories
-├── src/
-│   ├── local-openfinance.ts   # CLI entrypoint
-│   ├── env.ts                 # dotenv, import first
-│   ├── commands/              # One CommandModule per subcommand
-│   ├── config/                # Config loading and validation
-│   ├── openfinance/           # HTTP client and sync engine
-│   ├── db/                    # SQLite migrations and query layer
-│   ├── annotation/            # Categories, embeddings, classify wizard
-│   ├── transfers/             # Cross-account movement linking
-│   ├── state/                 # Shared state helpers
-│   ├── scoring/               # Embedding/classifier providers
-│   ├── llm/                   # Model generation helpers and bundled prompts
-│   ├── intelligence/          # Named reports, briefing, agent, charts, mail
-│   ├── web/                   # Vite React client and Hono server
-│   └── utils/                 # Paths, JSON, local time, helpers
-├── tests/                     # Vitest unit tests
-├── scripts/                   # Build, prepare, smoke, import scripts
-├── PLAN.md                    # Engineering plan and SQL DDL
-└── README.md                  # User documentation
-```
+Before changing application behavior, read `specs/README.md` and the matching
+behavior specification. Keep product contracts there rather than in this file.
 
 ## Tooling
 
-- Use `nvm use` before running project commands. `.nvmrc` pins the required
-  Node version, currently 26+ for built-in `node:sqlite`.
-- SQLite uses `import { DatabaseSync } from 'node:sqlite'`; do not add
-  `better-sqlite3` or another DB npm dependency.
-- TypeScript extends `@tsconfig/strictest` with `"types": ["node"]`.
-- pnpm v12 is the package manager. `packageManager` pins the pnpm version.
-- Install that pinned pnpm version before running commands. `pnpm-workspace.yaml`
-  sets `pmOnFail: ignore` so pnpm does not prepend a package-manager document
-  to `pnpm-lock.yaml` during ordinary commands.
-- `pnpm-workspace.yaml` allows the `esbuild` postinstall needed by the CLI
-  bundle step.
-- Biome handles formatting and linting. TypeScript and JavaScript use single
-  quotes.
-- Vitest is the test runner.
-- Pino is used for structured trace logs.
-- yargs handles CLI command and option parsing.
-- `@inquirer/prompts` powers interactive CLI flows.
-- `chalk` and `marked-terminal` format terminal output and markdown reports.
+Run `nvm use` before project commands and install the exact `packageManager`
+pin from `package.json`. Read dependencies and scripts from that manifest.
+`pnpm-workspace.yaml` owns the build allowlist, release-age gate, trust policy,
+and security overrides. Preserve those controls during dependency updates.
+
+Executable contracts live in `tests/repository-contracts.test.ts`. They check
+runtime/manager pin agreement, the Biome schema version, native SQLite
+dependency policy, the five QA gates, and pre-commit failure propagation.
+Biome and the TypeScript configurations own formatting and compiler rules.
 
 ## Formatting and QA (required)
 
-- TypeScript and JavaScript use single quotes. JSON files keep standard double
-  quotes.
-- Every commit requires a passing `pnpm run qa`. Run `nvm use`, then `pnpm run
-  qa` before handing work back and before committing.
-- `pnpm run qa` runs check, build, test, typecheck, and React Doctor in
-  parallel.
-- If the host kills parallel QA for exceeding its memory bound, run
-  `pnpm run qa --max-parallel 1`. This runs the same required gates with
-  bounded task concurrency.
-- Use `pnpm run check:fix` for Biome formatting and safe lint fixes, then rerun
-  `pnpm run qa`.
-- `.husky/pre-commit` enforces `pnpm run qa`. Never disable, bypass, or weaken
-  this hook, and do not commit with failing QA.
-- GitHub Actions `.github/workflows/qa.yml` runs the same `pnpm run qa` on
-  `master`/`main` and pull requests. It must not load a personal `.env` or call
-  model providers.
-- React Doctor is configured by `doctor.config.json`. It is part of `pnpm run
-  qa` and **blocks on warnings**. The `deslop/unused-dev-dependency` rule is
-  off for CLI-only dev dependencies such as `pino-pretty`.
-- Subscribe to `window.location.hash` with `useSyncExternalStore`, not
-  `useState` plus a `hashchange` `useEffect`.
-- Destructure `useQuery()` results (`data`, `isLoading`). Do not assign the
-  whole query object.
-- Combine `.filter().map()` into one pass in files React Doctor scans.
+Every commit and handoff requires passing `pnpm run qa` after `nvm use`.
+The pre-commit hook enforces QA; never disable or bypass it. Use
+`pnpm run check:fix` for safe Biome fixes and rerun QA.
+
+If parallel QA exceeds host memory, run `pnpm run qa --max-parallel 1` to keep
+the same gates with bounded concurrency. React Doctor blocks warnings; its
+project policy lives in `doctor.config.json`.
+
+CI scope selection and portable test fixtures are documented in `docs/ci.md`.
+CI must not load a personal `.env` or call model providers.
+
 
 ## Task routing and real-data evaluation
 
@@ -241,8 +160,6 @@ canonical copy. Do not add locally authored skills to
 
 ## Code conventions
 
-- The package is ESM (`"type": "module"`).
-- TypeScript imports use `.js` extensions.
 - Use `readString` and `readFieldString` for string fields that should trim
   whitespace and convert blanks to `null`.
 - Add new scoring and analysis providers in `src/providers.ts`.
@@ -262,31 +179,19 @@ canonical copy. Do not add locally authored skills to
   referenced elsewhere.
 - When you already allocated a throwaway array, such as `[...map.entries()]`,
   sort that copy in place instead of chaining `.toSorted()`.
-- Minimize change scope and match existing Biome-formatted style.
+- Minimize change scope.
 - Do not commit secrets, `tmp/`, or browser profile data.
 - Code and documentation should not use absolute paths to project files. Use
   project-relative paths.
 
 ## Example topic configs
 
-`examples/expenses-config.json` and `examples/expenses-minimal-config.json`
-must stay behaviorally identical.
+When changing config examples or defaults, run `tests/config.test.ts`. It
+enforces resolved equality of the full and minimal expense examples and
+checks defaulted fields. The schema owns allowed values and constraints.
 
-- The full file lists every loader-defaulted field at its default value so
-  readers can see what would be used and copy a starting point for custom
-  configs.
-- The minimal file omits every field that has a loader default.
-- Specified fields (required fields, and any non-default choice) must match
-  in both files.
-- Do not put empty `sync.connections` or `report.accountIds` arrays in the
-  full example; the schema forbids `minItems: 1` empty lists, and omitting
-  them is the default (“all”).
-- `tests/config.test.ts` asserts the resolved configs are equal and that
-  defaulted leaves are present only in the full file.
-
-See `specs/intelligence.md` for prompt loading, topic overlays, and named
-report behavior. Edit source markdown prompts under `src/llm/prompts/` when
-changing bundled default instructions.
+See `specs/intelligence.md` for prompt loading, overlays, and named reports.
+Edit source markdown under `src/llm/prompts/` when changing bundled defaults.
 
 ## React implementation guidance
 
@@ -341,16 +246,11 @@ git rebase --autosquash <series-base>
 commit). Example: for a series that starts after `39cbe18`, rebase onto that
 commit.
 
-Do not publish `feat:` then `fix:` for the same slice. Reviewers should see
-the corrected slice, not the mistake and the patch.
-
 Before a nontrivial change is ready for a pull request, complete the review
 routing above. Then use
 `.agents/skills/make-pr-easy-to-review/SKILL.md` to prepare the history and
 reviewer guidance. For a messy private linear series, use
-`.agents/skills/git-history-cleanup/SKILL.md`. Do not leave a commit that
-introduces behavior later fixed within the same change set. Fold that
-correction into its introducing commit. Keep distinct improvements separate.
+`.agents/skills/git-history-cleanup/SKILL.md`. Keep distinct improvements separate.
 
 ## Multi-slice agent work
 
