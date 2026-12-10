@@ -1,3 +1,4 @@
+import type { TFunction } from 'i18next';
 import { use } from 'react';
 import { useTranslation } from 'react-i18next';
 import type {
@@ -12,7 +13,7 @@ const balanceWarningClassName =
 
 function formatBalanceWarningMessage(
   warning: TransactionChartBalanceWarning,
-  t: (key: string, options?: Record<string, unknown>) => string,
+  t: TFunction,
 ): string {
   switch (warning.code) {
     case 'limited_history': {

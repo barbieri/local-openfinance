@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { clsx } from 'clsx';
+import type { TFunction } from 'i18next';
 import { lazy, type ReactNode, Suspense, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -245,7 +246,7 @@ function buildChartsCollapsedSummary(input: {
   readonly chartsOpen: boolean;
   readonly summaryTab: TransactionChartTab | undefined;
   readonly summaryCount: number | undefined;
-  readonly t: (key: string, options?: Record<string, unknown>) => string;
+  readonly t: TFunction;
 }): string | null {
   if (input.chartsOpen || !input.summaryTab) {
     return null;

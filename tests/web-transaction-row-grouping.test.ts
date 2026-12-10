@@ -1,21 +1,30 @@
-import type { TFunction } from 'i18next';
+import { createInstance } from 'i18next';
 import { describe, expect, it } from 'vitest';
 import {
   buildTransactionRowGrouping,
   type TransactionGroupingRow,
 } from '../src/web/client/lib/transaction-row-grouping.js';
 
-const t = ((key: string, options?: { readonly count?: number }) => {
-  const labels: Record<string, string> = {
-    'columns.account': 'Account',
-    'columns.connection': 'Connection',
-    'columns.date': 'Date',
-    'columns.labels': 'Labels',
-    'filters.unlabeled': 'Unlabeled',
-    'table.groupRows': `${options?.count ?? 0} rows`,
-  };
-  return labels[key] ?? key;
-}) as TFunction;
+const i18n = createInstance();
+await i18n.init({
+  lng: 'en',
+  initAsync: false,
+  resources: {
+    en: {
+      translation: {
+        columns: {
+          account: 'Account',
+          connection: 'Connection',
+          date: 'Date',
+          labels: 'Labels',
+        },
+        filters: { unlabeled: 'Unlabeled' },
+        table: { groupRows: '{{count}} rows' },
+      },
+    },
+  },
+});
+const t = i18n.t;
 
 function transactionRow(overrides: Partial<TransactionGroupingRow>): TransactionGroupingRow {
   return {
