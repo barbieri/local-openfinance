@@ -427,3 +427,36 @@ Cached responses include:
 Pass `force: true` to recompute and upsert only that transaction.
 
 Requires `annotation.embedding` in config. Classifier config is optional.
+
+## Duplicate pairs
+
+The selection toolbar enables Mark as duplicate only for exactly two selected
+transactions. `POST /api/transaction-duplicates` validates two distinct IDs, an
+explicit survivor, canonical account identity, currency, and exact signed
+account-currency amount. Date and name similarity are not required for manual
+confirmation. The dialog compares both sides and exposes the scored evidence.
+
+Decisions are stored as sorted ID pairs in `transaction_duplicate_pairs`.
+Confirming keeps one survivor and soft-deletes the other while preserving raw
+records and annotations. Both detail pages expose the relationship. Separate
+transactions reverses only a deletion owned by that decision. Ordinary Restore
+also clears a suppression relationship. Undo remains available after upstream
+amount corrections, and competing survivors or duplicate chains are rejected.
+Existing manually deleted entries are never resurrected by undo.
+
+The server creates a WAL-consistent backup before each duplicate decision.
+Migration 038 is backup-gated before the first build because installed services
+execute the local bundle. No candidate or missing-upstream observation deletes
+anything automatically.
+
+### Confirmed duplicate filter
+
+The sidebar Duplicates selector stores `f.duplicates` in hash state and sends the
+`duplicates` query parameter. Its typed values are `any` (default), `all`, `kept`,
+and `excluded`. Only saved `transaction_duplicate_pairs` relationships with
+`decision = 'duplicate'` qualify. Distinct decisions and unconfirmed suggestions
+never qualify. Kept means the saved survivor; excluded means the other member.
+List rows, counts, summaries, charts, scoped actions and exports share this SQL
+filter. Under default Hide deleted, All duplicate-related entries and Excluded
+entries also reveal excluded members, without revealing unrelated deletions.
+Explicit Show all and Deleted only keep their ordinary intersection semantics.

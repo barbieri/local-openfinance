@@ -26,6 +26,7 @@ export function buildTransactionFilterQuery(
     billId: query('bill-id'),
     displayDate: query('display-date'),
     deleted: query('deleted'),
+    duplicates: query('duplicates'),
   };
 }
 

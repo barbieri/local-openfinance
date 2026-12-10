@@ -7,6 +7,41 @@ import { backupBeforeDestructiveMigrations } from '../src/db/connection.js';
 import { migrateDatabase } from '../src/db/migrate.js';
 
 describe('database migration backup boundary', () => {
+  it('backs up lifecycle observations before adding persistent dismissals', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'local-openfinance-lifecycle-backup-'));
+    const databasePath = path.join(dir, 'openfinance.sqlite');
+    const db = new DatabaseSync(databasePath);
+    try {
+      migrateDatabase(db);
+      db.exec(
+        'ALTER TABLE transaction_upstream_observations DROP COLUMN dismissed_status_changed_at',
+      );
+      db.prepare('DELETE FROM schema_migrations WHERE version = 39').run();
+      const backupPath = backupBeforeDestructiveMigrations(db, databasePath);
+      expect(backupPath).toMatch(/before-lifecycle-notification-dismissals\.sqlite$/u);
+      const backup = new DatabaseSync(backupPath ?? '', { readOnly: true });
+      try {
+        expect(() =>
+          backup.prepare(
+            'SELECT dismissed_status_changed_at FROM transaction_upstream_observations',
+          ),
+        ).toThrow();
+      } finally {
+        backup.close();
+      }
+      expect(migrateDatabase(db)).toEqual([39]);
+      expect(
+        db
+          .prepare('PRAGMA table_info(transaction_upstream_observations)')
+          .all()
+          .some((column) => column['name'] === 'dismissed_status_changed_at'),
+      ).toBe(true);
+    } finally {
+      db.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('indexes valid historical investment snapshots without rejecting invalid report JSON', () => {
     const db = new DatabaseSync(':memory:');
     try {
@@ -162,6 +197,38 @@ describe('database migration backup boundary', () => {
       }
 
       expect(migrateDatabase(db)).toEqual([35]);
+    } finally {
+      db.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('backs up the complete database before adding observation acknowledgements', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'local-openfinance-observation-backup-'));
+    const databasePath = path.join(dir, 'openfinance.sqlite');
+    const db = new DatabaseSync(databasePath);
+    try {
+      migrateDatabase(db);
+      db.exec(`ALTER TABLE transaction_upstream_observations DROP COLUMN observation_revision;
+        ALTER TABLE transaction_upstream_observations DROP COLUMN dismissed_observation_revision;
+        DELETE FROM schema_migrations WHERE version = 40;`);
+      const before = db
+        .prepare("SELECT name, sql FROM sqlite_master WHERE type = 'table' ORDER BY name")
+        .all();
+      const backupPath = backupBeforeDestructiveMigrations(db, databasePath);
+      expect(backupPath).toMatch(/before-observation-acknowledgements\.sqlite$/u);
+      const backup = new DatabaseSync(backupPath ?? '', { readOnly: true });
+      try {
+        expect(
+          backup
+            .prepare("SELECT name, sql FROM sqlite_master WHERE type = 'table' ORDER BY name")
+            .all(),
+        ).toEqual(before);
+        expect(backup.prepare('PRAGMA quick_check').get()?.['quick_check']).toBe('ok');
+      } finally {
+        backup.close();
+      }
+      expect(migrateDatabase(db)).toEqual([40]);
     } finally {
       db.close();
       rmSync(dir, { recursive: true, force: true });

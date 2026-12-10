@@ -8,6 +8,7 @@ export function TransactionsSelectionToolbar({
   onSelectNone,
   onSelectUnclassified,
   onEditSelected,
+  onMarkDuplicate,
 }: {
   readonly rowCount: number;
   readonly selectedCount: number;
@@ -16,6 +17,7 @@ export function TransactionsSelectionToolbar({
   readonly onSelectNone: () => void;
   readonly onSelectUnclassified: () => void;
   readonly onEditSelected: () => void;
+  readonly onMarkDuplicate: () => void;
 }) {
   const { t } = useTranslation();
 
@@ -56,6 +58,14 @@ export function TransactionsSelectionToolbar({
         onClick={onEditSelected}
       >
         {t('actions.editSelected')}
+      </button>
+      <button
+        type="button"
+        className="rounded border border-border px-3 py-1 text-sm disabled:opacity-50"
+        disabled={selectedCount !== 2}
+        onClick={onMarkDuplicate}
+      >
+        {t('duplicates.mark')}
       </button>
       {selectedCount > 0 && (
         <span className="text-sm text-muted-foreground">

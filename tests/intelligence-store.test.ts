@@ -278,7 +278,7 @@ describe('intelligence store', () => {
         created_at TEXT NOT NULL,
         PRIMARY KEY (entry_type, entry_id)
       );
-      CREATE TABLE transactions (id TEXT PRIMARY KEY);
+      CREATE TABLE transactions (id TEXT PRIMARY KEY, account_id TEXT, amount_in_account_currency_cents INTEGER, currency TEXT, occurred_at TEXT);
       CREATE TABLE investments (id TEXT PRIMARY KEY);
     `);
     const markApplied = db.prepare(
@@ -288,7 +288,7 @@ describe('intelligence store', () => {
       markApplied.run(version);
     }
 
-    expect(migrateDatabase(db)).toEqual([28, 29, 30, 31, 32, 33, 34, 35, 36, 37]);
+    expect(migrateDatabase(db)).toEqual([28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40]);
     const columns = db
       .prepare('PRAGMA table_info(intelligence_runs)')
       .all()

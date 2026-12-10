@@ -135,6 +135,16 @@ function restoreEntry(
            WHERE id = ? AND (deleted_at IS NOT NULL OR delete_reason IS NOT NULL)`,
         )
         .run(id).changes > 0;
+    if (table === 'transactions') {
+      db.prepare(`UPDATE transaction_duplicate_pairs
+        SET decision = 'separate', survivor_id = NULL, owned_deleted_at = NULL, decided_at = ?
+        WHERE decision = 'duplicate' AND survivor_id <> ? AND (first_id = ? OR second_id = ?)`).run(
+        new Date().toISOString(),
+        id,
+        id,
+        id,
+      );
+    }
     db.exec('COMMIT');
     return { id, restored };
   } catch (error) {

@@ -12,7 +12,11 @@ export function formatLocalDate(value: string | null | undefined, locale: string
   }).format(new Date(`${dateKey}T12:00:00`));
 }
 
-export function formatLocalDateTime(value: string | null | undefined, locale: string): string {
+export function formatLocalDateTime(
+  value: string | null | undefined,
+  locale: string,
+  includeSeconds = false,
+): string {
   if (!value) {
     return '—';
   }
@@ -26,6 +30,7 @@ export function formatLocalDateTime(value: string | null | undefined, locale: st
     day: 'numeric',
     hour: 'numeric',
     minute: '2-digit',
+    ...(includeSeconds ? { second: '2-digit' as const } : {}),
   }).format(date);
 }
 

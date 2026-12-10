@@ -294,6 +294,19 @@ export function TransactionFiltersPanel({
 
       <SidebarSection title={t('filters.sectionAdvanced')}>
         <div className="space-y-2">
+          <label className="flex flex-col gap-1 text-sm">
+            <span className="font-medium text-muted-foreground">{t('filters.duplicates')}</span>
+            <select
+              className="rounded border border-input bg-background px-2 py-1"
+              value={String(filters['duplicates'] ?? '')}
+              onChange={(e) => onChange('duplicates', e.target.value)}
+            >
+              <option value="">{t('filters.duplicates.any')}</option>
+              <option value="all">{t('filters.duplicates.all')}</option>
+              <option value="kept">{t('filters.duplicates.kept')}</option>
+              <option value="excluded">{t('filters.duplicates.excluded')}</option>
+            </select>
+          </label>
           <label className={fieldClass}>
             <span className="font-medium text-muted-foreground">{t('filters.deleted')}</span>
             <select

@@ -18,13 +18,17 @@ export function FormattedDate({
 export function FormattedDateTime({
   value,
   className,
+  includeSeconds = false,
 }: {
   readonly value: string | null | undefined;
   readonly className?: string;
+  readonly includeSeconds?: boolean;
 }) {
   const { i18n } = useTranslation();
   if (!value) {
     return <>—</>;
   }
-  return <span className={className}>{formatLocalDateTime(value, i18n.language)}</span>;
+  return (
+    <span className={className}>{formatLocalDateTime(value, i18n.language, includeSeconds)}</span>
+  );
 }

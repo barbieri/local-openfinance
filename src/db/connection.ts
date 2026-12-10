@@ -122,6 +122,15 @@ function pendingDestructiveMigrationBackupSlug(db: DatabaseSync): string | null 
   if (!migrationApplied(db, 35)) {
     return 'before-investment-snapshot-index';
   }
+  if (!migrationApplied(db, 38)) {
+    return 'before-transaction-reconciliation';
+  }
+  if (!migrationApplied(db, 39)) {
+    return 'before-lifecycle-notification-dismissals';
+  }
+  if (!migrationApplied(db, 40)) {
+    return 'before-observation-acknowledgements';
+  }
   return null;
 }
 

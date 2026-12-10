@@ -136,6 +136,29 @@ for analysis): `credit-card-details` (live Banco MCP API call),
   installments (include knowingly, or filter `status='POSTED'` and cap at
   today).
 
+### Duplicate reconciliation
+- `transaction_duplicate_pairs(first_id, second_id, decision, survivor_id,
+  owned_deleted_at, decided_at)` stores sorted ID pairs. `decision` is
+  `duplicate` or `separate`. Confirmed duplicates use ordinary soft deletion
+  for the excluded entry, so the existing `deleted_at IS NULL` accounting
+  filter remains sufficient. Pair decisions do not replace raw records.
+- `transaction_upstream_observations(transaction_id, last_seen_at,
+  last_checked_at, outcome, previous_status, status_changed_at,
+  dismissed_status_changed_at, observation_revision,
+  dismissed_observation_revision)` separates
+  upstream evidence from manual deletion. `missing` requires a complete,
+  non-degraded list response; `uncertain` must not be treated as deletion.
+- A lifecycle notification is dismissed only when its non-null
+  `status_changed_at` equals `dismissed_status_changed_at`. Dismissal does not
+  change financial records or duplicate decisions.
+- Missing/uncertain notification dismissal matches `observation_revision` to
+  `dismissed_observation_revision`. Repeated identical checks do not advance it;
+  outcome transitions do. Hidden notifications still retain their observations.
+  Confirmed excluded duplicates do not add observation cards to the queue.
+- `status_changed_at` records a refreshed bank lifecycle status, not a
+  duplicate verdict. Shared provider references are scoped by account,
+  currency, amount, and nearby dates when retrieving duplicate candidates.
+
 ### Categories (upstream taxonomy)
 - `categories(id, name, name_translated, parent_id, parent_name,
   raw_json)` — the provider's Open Finance category tree (ids like

@@ -79,7 +79,27 @@ When `raw_json.merchant` is present, prefer:
 2. `name`
 3. a plain string value
 
-That merchant value wins over description and payment-data heuristics.
+That merchant value wins over counterparty heuristics unless it is just a copy
+of the encoded raw description. Merchant enrichment never bypasses memo decoding.
+Sicoob PIX uses the exact `|@` field boundary. Supported outbound headers are
+`PIX EMITIDO OUTRA IF - Pagamento Pix`, `PIX EMITIDO OUTRA IF - Pix enviado`,
+and `PIX EMITIDO OUTRA IF - MESMA TIT. - Pagamento Pix`. Supported inbound headers
+are `PIX RECEBIDO - OUTRA IF - Recebimento Pix` and
+`PIX RECEBIDO - OUTRA IF - Pix recebido`. Outbound fields may contain a document
+alone or a name followed by a document; inbound fields may omit the name or
+document. Formatted CPF and CNPJ, including masked digits and space-separated
+CNPJ branch numbers, are identity fields, not memo text. Remaining fields join
+without inserted whitespace because wrapping may split a word. Literal pipes
+inside a memo remain intact. An empty memo retains the original description;
+unrelated FAV transfer layouts are not decoded as PIX.
+
+Transaction detail/list enrichment resolves text from raw payloads when reading,
+so existing entries display the corrected memo without rewriting their stored
+financial fields. Annotation notes retain display precedence. Existing stored
+normalized fields refresh when their IDs are fetched by sync. Operators may use
+the existing `maintain --force-upsert --no-precompute-assist` flow with a suitable
+sync history window after reviewing its backup and normal sync side effects.
+No automatic financial-data backfill is introduced by this parser change.
 
 Otherwise, heuristics handle:
 
@@ -90,11 +110,48 @@ Otherwise, heuristics handle:
 
 ## Incremental sync
 
-Incremental sync skips upserting transaction and investment-transaction rows
-whose ids already exist locally.
+Transaction sync upserts every fetched ID, including known IDs, so lifecycle
+changes such as `PENDING` to `POSTED` refresh bank-owned fields. Manual deletions
+and annotations remain untouched. Investment-transaction sync still skips known IDs.
 
-It stops paginating once a page's oldest date is before the overlap `from`
-date.
+After successful transaction pagination and at web-server startup, exact lifecycle
+pairs are reconciled automatically. `PENDING` is the unsettled version; `POSTED`
+is the booked version and is kept. Eligibility requires a unique pair in the
+same literal account with identical valid occurrence instant, nonblank exact
+description, payment type, currency, original signed cents, and account-currency
+signed cents. Midnight timestamps are eligible. Compare overlapping raw metadata
+recursively and reject conflicts, including payer/receiver, card, bill, and
+installment details. For installment purchases, automatic reconciliation requires
+both sides to have valid matching installment number, total installments, and card
+identity; conflicting bill IDs block it. Numbered description suffixes are a
+fallback when bank installment fields are absent. Missing installment identity
+blocks automation, rather than being treated as optional enrichment. Missing/null
+non-installment enrichment is allowed. Top-level IDs, provider
+references, lifecycle status, ordering, import timestamps, and already-normalized
+amount/date fields do not block a match.
+
+Count all matching core records before checking deletions or decisions. Ambiguous
+groups, manually deleted entries, account aliases, invalid raw objects, and any
+existing relationship involving either record are left for review. A full SQLite
+backup is created before a file database is changed. The pending row is excluded
+using the ordinary reversible duplicate-pair decision, without rewriting raw data
+or annotations. Undo records a separate decision, preventing automatic reapplication.
+Eligibility is rechecked under a batch-wide immediate write transaction before
+any exclusions. Concurrent separate decisions cannot be overwritten; a failed
+exclusion rolls back the whole batch. The rule and resolved IDs are logged. GET
+reconciliation requests remain read-only.
+
+Transaction sync consumes every reported page. Historical overdue pending entries
+widen the normal overlap to their oldest date, at most once per seven days per
+observed entry. Future schedules do not widen the query and remain importable.
+The widened window never moves the existing cursor backward.
+
+`transaction_upstream_observations` records presence and lifecycle changes.
+Absence is only labeled missing after all reported pages and totals agree,
+all rows were consumed, and no page reports provider degradation. Otherwise
+absence is inconclusive. Errors and cancellation never finalize absence.
+Neither outcome deletes transactions. Observations cover historical checked
+windows up through the sync date, not future schedules.
 
 The overlap comes from `sync.lookbackDays`, default 7.
 

@@ -20,7 +20,7 @@ describe('transaction merchant parsing', () => {
     );
   });
 
-  it('prefers raw_json.merchant.businessName over name and PIX parsing heuristics', () => {
+  it('preserves merchant enrichment while decoding the PIX memo', () => {
     const result = resolveTransactionMerchantAndDescription({
       description:
         'PIX EMITIDO OUTRA IF - Pagamento Pix|@***.123.456-**|@servico de manutencao de piscina Jardim E|@xemplo',
@@ -29,9 +29,7 @@ describe('transaction merchant parsing', () => {
     });
 
     expect(result.merchantName).toBe('POOL MAINTENANCE LTDA');
-    expect(result.description).toBe(
-      'PIX EMITIDO OUTRA IF - Pagamento Pix|@***.123.456-**|@servico de manutencao de piscina Jardim E|@xemplo',
-    );
+    expect(result.description).toBe('servico de manutencao de piscina Jardim Exemplo');
   });
 
   it('falls back to merchant.businessName when name is absent', () => {
@@ -74,6 +72,54 @@ describe('transaction merchant parsing', () => {
 
     expect(result.merchantName).toBe('MARIA DA SILVA (***.654.321-**)');
     expect(result.description).toBe('REEMBOLSO');
+  });
+
+  it.each([
+    ['PIX EMITIDO OUTRA IF - Pix enviado', 'Carlos|@***.123.456-**', 'Carlos'],
+    ['PIX EMITIDO OUTRA IF - Pagamento Pix', 'Carlos|@***.123.456-**', 'Carlos'],
+    [
+      'PIX EMITIDO OUTRA IF - MESMA TIT. - Pagamento Pix',
+      '12.345.678 0001-99',
+      '12.345.678 0001-99',
+    ],
+    [
+      'PIX RECEBIDO - OUTRA IF - Pix recebido',
+      'Example Co|@98.765.432 0001-99',
+      'Example Co (98.765.432 0001-99)',
+    ],
+    ['PIX RECEBIDO - OUTRA IF - Recebimento Pix', 'Carlos', 'Carlos'],
+    ['PIX EMITIDO OUTRA IF - Pix enviado', 'Carlos', 'Carlos'],
+    ['PIX RECEBIDO - OUTRA IF - Pix recebido', '***.123.456-**', '***.123.456-**'],
+    ['PIX EMITIDO OUTRA IF - Pix enviado', '|@***.123.456-**', '***.123.456-**'],
+  ])('decodes observed layout %s', (header, fields, merchantName) => {
+    const description = `${header}|@${fields}|@servico de manutencao de piscina Jardim E|@xemplo`;
+    expect(
+      resolveTransactionMerchantAndDescription({ description, merchant: description }),
+    ).toEqual({
+      merchantName,
+      description: 'servico de manutencao de piscina Jardim Exemplo',
+    });
+  });
+
+  it('does not treat a plain pipe or an unrelated transfer layout as PIX fields', () => {
+    for (const description of [
+      'PIX EMITIDO OUTRA IF - Pix enviado|Name|memo',
+      'TRANSF. FAV|@Name|@memo',
+    ]) {
+      expect(resolveTransactionMerchantAndDescription({ description }).description).toBe(
+        description,
+      );
+    }
+  });
+
+  it('preserves literal pipe characters in memo and retains raw description when memo is empty', () => {
+    const header = 'PIX EMITIDO OUTRA IF - Pix enviado|@Carlos|@***.123.456-**|@';
+    expect(
+      resolveTransactionMerchantAndDescription({ description: `${header}a|b` }).description,
+    ).toBe('a|b');
+    expect(resolveTransactionMerchantAndDescription({ description: header }).description).toBe(
+      header,
+    );
   });
 
   it('prefers paymentData.receiver for Itau Pix enviado', () => {

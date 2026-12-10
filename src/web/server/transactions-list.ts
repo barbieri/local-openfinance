@@ -5,6 +5,7 @@ import {
   parseTransactionStatusFilter,
   resolveTransactionDateRange,
 } from '../../db/transaction-details.js';
+import { parseTransactionDuplicateFilter } from '../../db/transaction-filter-sql.js';
 import {
   parseTransactionBillIdFilter,
   parseTransactionClassificationFilter,
@@ -70,6 +71,7 @@ export function parseTransactionWebFilters(query: {
   readonly billId?: string | undefined;
   readonly displayDate?: string | undefined;
   readonly deleted?: string | undefined;
+  readonly duplicates?: string | undefined;
 }): TransactionWebListFilters {
   return {
     status: parseTransactionStatusFilter(query.status),
@@ -91,6 +93,7 @@ export function parseTransactionWebFilters(query: {
     useCreditPurchaseDate: parseTransactionUseCreditPurchaseDate(query.displayDate),
     minAbsoluteAmountCents: null,
     deletedVisibility: parseTransactionDeletedVisibility(query.deleted),
+    duplicates: parseTransactionDuplicateFilter(query.duplicates),
     ...resolveTransactionDateRange({
       date: query.date,
       startDate: query.startDate,

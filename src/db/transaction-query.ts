@@ -89,6 +89,7 @@ export function createTransactionWebListFilters(
     useCreditPurchaseDate: false,
     minAbsoluteAmountCents: null,
     deletedVisibility: 'hide',
+    duplicates: 'any',
     ...overrides,
   };
 }

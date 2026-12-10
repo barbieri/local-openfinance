@@ -9,10 +9,18 @@ import {
   TRANSACTION_HAS_CALENDAR_PURCHASE_DATE_SQL,
   TRANSACTION_HAS_CREDIT_PURCHASE_DATE_SQL,
 } from './transaction-date-basis.js';
+import { confirmedDuplicateSql } from './transaction-duplicate-sql.js';
 import { TRANSACTION_ACCOUNT_AMOUNT_CENTS_SQL } from './transaction-foreign-amount.js';
 
 export type TransactionClassificationFilter = 'all' | 'classified' | 'unclassified';
 export type TransactionTransferFilter = 'all' | 'hide' | 'only';
+export type TransactionDuplicateFilter = 'any' | 'all' | 'kept' | 'excluded';
+
+export function parseTransactionDuplicateFilter(
+  value: string | undefined,
+): TransactionDuplicateFilter {
+  return value === 'all' || value === 'kept' || value === 'excluded' ? value : 'any';
+}
 
 export type TransactionCommonSqlFilters = {
   readonly transactionIds?: readonly string[] | 'all' | undefined;
@@ -24,6 +32,7 @@ export type TransactionCommonSqlFilters = {
   readonly useCreditPurchaseDate: boolean;
   readonly minAbsoluteAmountCents: number | null;
   readonly deletedVisibility?: DeletedVisibility | undefined;
+  readonly duplicates?: TransactionDuplicateFilter | undefined;
 };
 
 export type TransactionSqlWhere = {
@@ -68,7 +77,16 @@ export function appendTransactionCommonFilters(
   appendClassificationFilter(parts, filters.classification);
   appendTransfersFilter(parts, filters.transfers);
   appendMinimumAmountFilter(parts, params, filters.minAbsoluteAmountCents);
-  appendDeletedVisibilityPredicate(parts, 't.deleted_at', filters.deletedVisibility ?? 'hide');
+  const duplicates = filters.duplicates ?? 'any';
+  if (duplicates !== 'any') parts.push(confirmedDuplicateSql(duplicates));
+  if (
+    (filters.deletedVisibility ?? 'hide') === 'hide' &&
+    (duplicates === 'all' || duplicates === 'excluded')
+  ) {
+    parts.push(`(t.deleted_at IS NULL OR ${confirmedDuplicateSql('excluded')})`);
+  } else {
+    appendDeletedVisibilityPredicate(parts, 't.deleted_at', filters.deletedVisibility ?? 'hide');
+  }
 }
 
 function appendTransactionIdsFilter(

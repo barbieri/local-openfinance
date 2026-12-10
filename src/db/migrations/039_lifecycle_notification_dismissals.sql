@@ -1,0 +1,1 @@
+ALTER TABLE transaction_upstream_observations ADD COLUMN dismissed_status_changed_at TEXT;

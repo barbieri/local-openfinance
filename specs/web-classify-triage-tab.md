@@ -169,3 +169,85 @@ Embedding feature text includes:
 - amount sign/bucket (not exact cents)
 
 Requires `annotation.embedding` in config.
+
+## Transaction reconciliation
+
+The tab also loads `GET /api/transaction-reconciliation` independently from
+classification suggestions. It exposes refreshed lifecycle status, missing
+upstream, inconclusive upstream checks, and possible duplicate pairs. A degraded
+provider response is not proof of deletion or supersession.
+
+Candidates require the same visible account, signed account-currency amount,
+source currency, and timestamps within three days. Supporting evidence includes
+description likeness, compatible receiver documents, card-payment metadata, or
+a shared nonempty provider reference. Shared provider references are scoped to
+the account and exact amount; September's repeated Sicoob payment is a regression
+fixture. Counterparty identity is direction-aware: receiver on outgoing flows and payer
+on incoming flows. Account-holder identity alone adds no points.
+
+Different credit-card installment numbers, totals, card identities, or bill IDs
+are hard conflicts when installment evidence is present. Such pairs are excluded
+before scoring, even if the provider reference matches. Parse bank metadata first
+and numbered description suffixes as fallback. The review cards explicitly show
+installment number and total when available. Same-installment copies remain
+eligible for review.
+
+Likeness is a deterministic evidence score, not a calibrated probability. It uses
+the existing colored percentage component. Exact values are an eligibility gate,
+not a scoring factor. Side-by-side review shows payer and receiver names and
+documents, description likeness, status, and local-calendar date difference.
+Receiver-document conflicts cap the score and prevent weak description proposals.
+These review-only candidates never automatically change accounting totals. The queue is bounded to
+200 issues after scanning up to 2,000 recent candidate pairs; old pairs can still
+be selected manually. Separate-pair decisions suppress future proposals.
+
+Exact unambiguous `PENDING`/`POSTED` lifecycle copies are automatically resolved
+at startup and sync, keeping `POSTED`, under the strict matching and backup rules
+in `sync-openfinance.md`. They no longer need manual triage. Their ordinary pair
+relationship remains visible from transaction details and can be undone. Existing
+separate decisions are never overridden.
+
+### Existing duplicate decisions
+
+Reconciliation candidates exclude transactions already excluded by a confirmed
+duplicate relationship. Manually soft-deleted transactions without such a
+relationship remain eligible for review. For a triple, the unresolved active
+transactions can still be proposed. The review dialog shows other existing
+relationships and links to their transactions, and disables survivor choices
+that would conflict with those decisions. Users must undo conflicting
+relationships explicitly; the application never silently reassigns them.
+
+The duplicate dialog shows each transaction's literal source-account display name
+and account-ID/connector tooltip, effective category icon, and classified label
+icons using the shared colored badges and path tooltips. Local annotation category
+and subcategory are shown when present. Each side has an explicit transaction link
+that opens in a new tab; related-relationship links also open in a new tab. Category
+presentations follow the active UI locale.
+
+The duplicate dialog shows local occurrence timestamps and the current count and
+combined accounting amount for the two displayed entries. Each keep choice
+explains that only its entry will count. Related exclusions remain unchanged;
+conflicting choices explain why they are disabled. The separate-payment action
+only undoes this pair's owned exclusion, never other decisions or manual deletions.
+Same-local-day comparisons show elapsed hours, minutes, and seconds rather than
+zero days. Calendar-day scoring is unchanged.
+
+### Lifecycle and upstream observation dismissal
+
+Lifecycle status-refreshed cards expose Dismiss. The request posts
+`transactionId` and the exact `statusChangedAt` token to
+`/api/transaction-reconciliation/dismiss`. A stale token receives HTTP 409.
+Dismissal persists the matching event token in the upstream observation and
+does not change transactions, financial decisions, annotations or duplicate
+relationships. An unchanged sync does not revive the event. A later status
+transition has a new token and resurfaces.
+
+Missing and uncertain upstream cards also expose the localized Dismiss button.
+Their request sends `transactionId` and the exact integer `observationRevision`
+instead of `statusChangedAt`. Exactly one token is required. Acknowledgement is
+independent of lifecycle status and financial records. Identical periodic
+rechecks leave the revision unchanged. An outcome transition, including a
+return to present followed by a new absence, advances it and resurfaces the
+warning. Old revisions receive HTTP 409. Observations remain stored for audit.
+Confirmed excluded duplicate entries do not add observation warning cards;
+their evidence remains accessible through transaction detail.

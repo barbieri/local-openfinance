@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { TransactionCharts } from '../components/charts/TransactionCharts.js';
 import { DataTable } from '../components/data-table/DataTable.js';
+import { DuplicatePairDialog } from '../components/transactions/DuplicatePairDialog.js';
 import { TransactionGroupHeader } from '../components/transactions/TransactionGroupHeader.js';
 import { TransactionMatchSummary } from '../components/transactions/TransactionMatchSummary.js';
 import { TransactionPageDialogs } from '../components/transactions/TransactionPageDialogs.js';
@@ -87,11 +88,12 @@ export function TransactionsPageView({
   closeDetect,
   onDetectLinked,
 }: TransactionsPageViewProps) {
+  const [duplicateIds, setDuplicateIds] = useState<readonly string[] | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const focusSearchRequestedRef = useRef(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
-  const dialogOpen = Boolean(detailTransaction || currentClassify || detectOpen);
+  const dialogOpen = [detailTransaction, currentClassify, detectOpen, duplicateIds].some(Boolean);
 
   useEffect(() => {
     if (!focusSearchRequestedRef.current || !uiSidebarOpen) {
@@ -176,6 +178,7 @@ export function TransactionsPageView({
           onSelectNone={handleSelectNone}
           onSelectUnclassified={handleSelectUnclassifiedVisible}
           onEditSelected={openEditSelected}
+          onMarkDuplicate={() => setDuplicateIds([...selectedIds])}
         />
       )}
 
@@ -260,6 +263,13 @@ export function TransactionsPageView({
         onExportCsv={onExportCsv}
       />
 
+      {duplicateIds && (
+        <DuplicatePairDialog
+          ids={duplicateIds}
+          onClose={() => setDuplicateIds(null)}
+          onSaved={handleSelectNone}
+        />
+      )}
       <TransactionPageDialogs
         detailTransaction={detailTransaction}
         detailEditIds={detailEditIds}

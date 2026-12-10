@@ -34,20 +34,20 @@ export function resolveTransactionMerchantAndDescription(
   const creditCardMetadata = readRecord(record['creditCardMetadata']);
 
   const rawMerchantName = readTransactionMerchant(record);
-  if (rawMerchantName) {
-    return {
-      merchantName: normalizeMerchantName(rawMerchantName, creditCardMetadata),
-      description: rawDescription,
-    };
-  }
-
   const pixParsed =
-    parseSicoobPixEmitido(rawDescription) ??
-    parseSicoobPixRecebido(rawDescription) ??
+    parseSicoobPix(rawDescription) ??
     parseItauPixEnviado(rawDescription, paymentData) ??
     parseItauPixQrCode(rawDescription, paymentData);
-  if (pixParsed) {
-    return pixParsed;
+  if (pixParsed || rawMerchantName) {
+    return {
+      merchantName: normalizeMerchantName(
+        rawMerchantName && rawMerchantName !== rawDescription
+          ? rawMerchantName
+          : (pixParsed?.merchantName ?? rawMerchantName),
+        creditCardMetadata,
+      ),
+      description: pixParsed?.description ?? rawDescription,
+    };
   }
 
   const merchantName = normalizeMerchantName(
@@ -81,57 +81,43 @@ export function stripTrailingInstallmentPattern(text: string): string {
   return text.replace(/0?\d{1,2}\/\d{1,2}\s*$/u, '').trim();
 }
 
-/** Sicoob outbound PIX: pipe-delimited description encodes counterparty CPF and free-text details. */
-function parseSicoobPixEmitido(description: string | null): ResolvedTransactionText | null {
-  const prefix = 'PIX EMITIDO OUTRA IF - Pagamento Pix|';
-  if (!description?.startsWith(prefix)) {
-    return null;
-  }
+/** Only documented Sicoob PIX layouts use |@ as their field boundary. */
+function parseSicoobPix(description: string | null): ResolvedTransactionText | null {
+  if (!description) return null;
+  const parts = description.split('|@');
+  const header = parts.shift();
+  const outbound = [
+    'PIX EMITIDO OUTRA IF - Pagamento Pix',
+    'PIX EMITIDO OUTRA IF - Pix enviado',
+    'PIX EMITIDO OUTRA IF - MESMA TIT. - Pagamento Pix',
+  ].includes(header ?? '');
+  const inbound = [
+    'PIX RECEBIDO - OUTRA IF - Recebimento Pix',
+    'PIX RECEBIDO - OUTRA IF - Pix recebido',
+  ].includes(header ?? '');
+  if ((!outbound && !inbound) || parts.length === 0) return null;
 
-  const parts = description.split('|');
-  const merchantName = stripAtPrefix(parts[1] ?? '');
-  const parsedParts: string[] = [];
-  for (const part of parts.slice(2)) {
-    const stripped = stripAtPrefix(part);
-    if (stripped.length > 0) {
-      parsedParts.push(stripped);
-    }
-  }
-  const parsedDescription = parsedParts.join('');
-
-  return {
-    merchantName: merchantName || null,
-    description: parsedDescription || description,
-  };
+  const { name, document } = readSicoobCounterparty(parts);
+  const merchantName =
+    inbound && name && document ? `${name} (${document})` : name || document || null;
+  // Field wrapping may split a word, so joining must not invent whitespace.
+  const memo = parts.join('').trim();
+  return { merchantName, description: memo || description };
 }
 
-/** Sicoob inbound PIX: pipe-delimited description encodes payer name, masked CPF, and memo text. */
-function parseSicoobPixRecebido(description: string | null): ResolvedTransactionText | null {
-  const prefix = 'PIX RECEBIDO - OUTRA IF - Recebimento Pix|';
-  if (!description?.startsWith(prefix)) {
-    return null;
-  }
-
-  const parts = description.split('|');
-  const receiverName = stripAtPrefix(parts[1] ?? '');
-  const maskedCpf = stripAtPrefix(parts[2] ?? '');
-  const merchantName =
-    receiverName && maskedCpf
-      ? `${receiverName} (${maskedCpf})`
-      : receiverName || maskedCpf || null;
-  const parsedParts: string[] = [];
-  for (const part of parts.slice(3)) {
-    const stripped = stripAtPrefix(part);
-    if (stripped.length > 0) {
-      parsedParts.push(stripped);
-    }
-  }
-  const parsedDescription = parsedParts.join('');
-
-  return {
-    merchantName,
-    description: parsedDescription || description,
-  };
+function readSicoobCounterparty(parts: string[]): { name: string; document: string } {
+  const first = parts.shift()?.trim() ?? '';
+  const isDocument = (text: string) =>
+    /^(?:[\d*]{3}\.[\d*]{3}\.[\d*]{3}-[\d*]{2}|[\d*]{2}\.[\d*]{3}\.[\d*]{3}[ /][\d*]{4}-[\d*]{2}|\d{11}|\d{14})$/u.test(
+      text,
+    );
+  const name = isDocument(first) ? '' : first;
+  const document = isDocument(first)
+    ? first
+    : isDocument(parts[0]?.trim() ?? '')
+      ? (parts.shift()?.trim() ?? '')
+      : '';
+  return { name, document };
 }
 
 /** Itau outbound PIX: merchant follows the prefix and is also present in paymentData.receiver. */
@@ -208,11 +194,6 @@ export function parseCreditCardInstallmentMetadata(rawJson: string | Record<stri
     installmentNumber: readInteger(metadata?.['installmentNumber']),
     totalInstallments: readInteger(metadata?.['totalInstallments']),
   };
-}
-
-function stripAtPrefix(value: string): string {
-  const trimmed = value.trim();
-  return trimmed.startsWith('@') ? trimmed.slice(1).trim() : trimmed;
 }
 
 function readInteger(value: unknown): number | null {

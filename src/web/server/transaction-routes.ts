@@ -28,6 +28,7 @@ import {
   upsertTransactionCategoryOverride,
 } from '../../db/transaction-category-overrides.js';
 import type { WebServerContext } from './context.js';
+import { registerReconciliationRoutes } from './reconciliation-routes.js';
 import { parseRequestLocale } from './request-locale.js';
 import { listTransactionChartsForWeb, parseTransactionChartKind } from './transaction-charts.js';
 import { parseTransactionFiltersFromRequest } from './transaction-request.js';
@@ -35,6 +36,7 @@ import { parseTransactionPagination } from './transactions-list.js';
 import { parseValidatedJsonBody } from './validate-body.js';
 
 export function registerTransactionRoutes(app: Hono, ctx: WebServerContext): void {
+  registerReconciliationRoutes(app, ctx);
   app.get('/api/mcc-codes', (c) => {
     return c.json({ version: mccCodesDocumentVersion(), codes: listMccCodes() });
   });

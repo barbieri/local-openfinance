@@ -141,3 +141,20 @@ SQLite write helpers in `src/db/sqlite-query.ts` log failed statements with:
 
 The web API surfaces user-facing constraint messages through `{ error }`
 payloads.
+
+### Lifecycle dismissal state
+
+Migration 039 adds nullable `dismissed_status_changed_at` to
+`transaction_upstream_observations`. A lifecycle notification is active when its
+non-null `status_changed_at` differs from the dismissed token. Dismissal uses a
+conditional update on transaction ID and the exact current token, so stale
+clients cannot acknowledge newer events. Database opening backs up existing
+files before migration 039; dismissal routes also back up before writing.
+
+Migration 040 adds `observation_revision` (integer, initially 1) and nullable
+`dismissed_observation_revision`. Outcome changes advance the revision; unchanged
+periodic checks only refresh `last_checked_at`. Presence advances the revision
+when it ends an absence, so a later absence is a new event. A conditional update
+acknowledges exactly the current non-present revision without changing lifecycle
+dismissal state or financial data. Existing file databases receive a full
+pre-migration backup before migration 040. No observations are deleted.

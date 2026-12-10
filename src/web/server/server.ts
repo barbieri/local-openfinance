@@ -71,6 +71,7 @@ import {
 import { serializeInvestmentForJson } from '../../db/investments/present.js';
 import { listEnrichedLoans } from '../../db/loan-details.js';
 import { formatSqliteUserMessage, isSqliteQueryError } from '../../db/sqlite-query.js';
+import { reconcileExactLifecycleDuplicates } from '../../db/transaction-lifecycle-duplicates.js';
 import { logger } from '../../logger.js';
 import type { AnnotationAssistProposal } from '../../scoring/providers.js';
 import { resolveLocalTimeZone } from '../../utils/local-date.js';
@@ -571,6 +572,7 @@ export function startWebServer(
 
   void loadConfig(configPath).then(async (resolved) => {
     const { db } = openDatabase(resolved);
+    reconcileExactLifecycleDuplicates(db);
     const ctx: WebServerContext = {
       db,
       resolved,

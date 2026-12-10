@@ -160,3 +160,17 @@ describe('transaction filters', () => {
     ).toEqual([{ id: 'deleted', label: 'filters.deleted', value: 'filters.deletedOnly' }]);
   });
 });
+
+it('preserves duplicate roles across list, chart and export queries and removable summaries', () => {
+  for (const duplicates of ['all', 'kept', 'excluded']) {
+    const state = { f: { duplicates, d: 'all' } };
+    for (const build of [
+      buildTransactionListQuery,
+      buildTransactionChartQuery,
+      buildTransactionScopedQuery,
+    ]) {
+      expect(new URLSearchParams(build(state)).get('duplicates')).toBe(duplicates);
+    }
+    expect(clearTransactionFilterPart('duplicates')).toEqual({ duplicates: undefined });
+  }
+});

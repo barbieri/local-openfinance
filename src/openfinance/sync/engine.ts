@@ -8,6 +8,7 @@ import {
 } from '../../db/investment-details.js';
 import { parseLoanDetails } from '../../db/loan-details.js';
 import { resolveSyncedTransactionAmountInAccountCurrencyCents } from '../../db/transaction-foreign-amount.js';
+import { reconcileExactLifecycleDuplicates } from '../../db/transaction-lifecycle-duplicates.js';
 import { throwIfAborted } from '../../utils/job-abort.js';
 import { mapInParallel } from '../../utils/map-in-parallel.js';
 import { applyOpenFinanceCategoryDefaults } from '../category-defaults.js';
@@ -33,6 +34,11 @@ import {
   readResultRecords,
 } from './pagination.js';
 import type { SyncProgressReporter } from './progress.js';
+import {
+  recordTransactionAbsence,
+  recordTransactionPresence,
+  transactionRefreshFrom,
+} from './transaction-observations.js';
 
 type ConnectionRow = {
   item_id: string;
@@ -487,7 +493,7 @@ async function syncAccounts(
   return count;
 }
 
-async function syncTransactions(
+export async function syncTransactions(
   db: DatabaseSync,
   client: OpenFinanceClient,
   accountId: string,
@@ -503,10 +509,16 @@ async function syncTransactions(
   }
 
   const cursorKey = `transactions:account:${accountId}`;
-  const fromDate = resolveIncrementalFromDate(db, cursorKey, lookbackDays, 30, forceUpsert);
-  const knownIds = forceUpsert
-    ? new Set<string>()
-    : loadKnownIds(db, 'transactions', 'account_id', accountId);
+  const normalFrom = resolveIncrementalFromDate(db, cursorKey, lookbackDays, 30, forceUpsert);
+  const fromDate = transactionRefreshFrom(db, accountId, normalFrom, syncedAt);
+  const toDate = syncedAt.slice(0, 10);
+  const seen = new Set<string>();
+  let reliable = true;
+  let expectedTotal: number | null = null;
+  let fetchedRows = 0;
+  let fetchedPages = 0;
+  let expectedPages = 1;
+  const priorStatus = db.prepare('SELECT status FROM transactions WHERE id = ?');
   const upsert = db.prepare(`
     INSERT INTO transactions (
       id, account_id, occurred_at, amount_cents, amount_in_account_currency_cents, currency,
@@ -531,7 +543,11 @@ async function syncTransactions(
       merchant_document_key = excluded.merchant_document_key
   `);
 
-  let maxOccurredAt = fromDate;
+  const cursor = db
+    .prepare('SELECT cursor_value FROM sync_cursors WHERE resource = ?')
+    .get(cursorKey) as { cursor_value: string } | undefined;
+  const previousCursor = cursor?.cursor_value ?? normalFrom;
+  let maxOccurredAt = previousCursor > syncedAt ? syncedAt : previousCursor;
   const count = await paginateResults<unknown>(
     async (page) => {
       const result = await client.post<Record<string, unknown>>('/transactions/list', {
@@ -541,7 +557,19 @@ async function syncTransactions(
         page_size: pageSize,
         detail: 'raw',
       });
-      return readPagedRows(result, page);
+      const incident = readRecord(result['provider_incident']);
+      reliable &&= incident?.['degraded'] !== true;
+      if (typeof result['total'] === 'number') {
+        if (expectedTotal !== null && expectedTotal !== result['total']) reliable = false;
+        expectedTotal = result['total'];
+      } else reliable = false;
+      const paged = readPagedRows(result, page);
+      if (typeof result['totalPages'] !== 'number') reliable = false;
+      if (fetchedPages > 0 && expectedPages !== paged.totalPages) reliable = false;
+      expectedPages = paged.totalPages;
+      fetchedPages += 1;
+      fetchedRows += paged.rows.length;
+      return paged;
     },
     (item) => {
       const record = readRecord(item);
@@ -557,6 +585,7 @@ async function syncTransactions(
       const { merchantName, description } = resolveTransactionMerchantAndDescription(record);
       const amountCents = parseAmountToCents(record['amount']) ?? 0;
       const documentKeys = extractTransactionDocumentKeys(record);
+      const previous = priorStatus.get(id) as { status: string | null } | undefined;
       upsert.run(
         id,
         accountId,
@@ -575,6 +604,8 @@ async function syncTransactions(
         documentKeys.receiverDocumentKey ?? '',
         documentKeys.merchantDocumentKey ?? '',
       );
+      seen.add(id);
+      recordTransactionPresence(db, id, readFieldString(record, 'status'), syncedAt, previous);
       maxOccurredAt = advanceSyncCursor(maxOccurredAt, occurredAt, syncedAt);
     },
     {
@@ -586,24 +617,26 @@ async function syncTransactions(
         if (!record) {
           return true;
         }
-        if (forceUpsert) {
-          return false;
-        }
-        const id = readRowId(record);
-        if (id && knownIds.has(id)) {
-          return true;
-        }
         const dateKey = toDateKey(readFieldString(record, 'date'));
-        return dateKey !== null && dateKey < fromDate;
+        return dateKey === null || dateKey < fromDate;
       },
-      shouldStopAfterPage: (rows) =>
-        forceUpsert
-          ? false
-          : isPageBeforeCutoff(rows, fromDate, (record) => readFieldString(record, 'date')),
       signal,
     },
   );
 
+  recordTransactionAbsence(
+    db,
+    accountId,
+    fromDate,
+    toDate,
+    seen,
+    syncedAt,
+    reliable &&
+      fetchedRows === expectedTotal &&
+      seen.size === fetchedRows &&
+      fetchedPages === expectedPages,
+  );
+  reconcileExactLifecycleDuplicates(db, accountId);
   upsertSyncCursor(db, cursorKey, maxOccurredAt, syncedAt);
   return count;
 }

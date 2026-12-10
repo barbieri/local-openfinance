@@ -151,6 +151,9 @@ local-openfinance/
   qa` before handing work back and before committing.
 - `pnpm run qa` runs check, build, test, typecheck, and React Doctor in
   parallel.
+- If the host kills parallel QA for exceeding its memory bound, run
+  `pnpm run qa --max-parallel 1`. This runs the same required gates with
+  bounded task concurrency.
 - Use `pnpm run check:fix` for Biome formatting and safe lint fixes, then rerun
   `pnpm run qa`.
 - `.husky/pre-commit` enforces `pnpm run qa`. Never disable, bypass, or weaken

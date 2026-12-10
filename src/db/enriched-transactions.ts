@@ -12,6 +12,7 @@ import {
   parseTransactionSort,
   type TransactionWebListFilters,
 } from './transaction-query.js';
+import { getTransactionReconciliation } from './transaction-reconciliation.js';
 
 export type EnrichedTransactionListResult = {
   readonly rows: ReturnType<typeof listEnrichedTransactionsPage>['rows'];
@@ -31,7 +32,9 @@ export function getEnrichedTransaction(
     readonly useCreditPurchaseDate?: boolean | undefined;
     readonly locale?: string | undefined;
   } = {},
-): EnrichedTransaction | null {
+):
+  | (EnrichedTransaction & { reconciliation: ReturnType<typeof getTransactionReconciliation> })
+  | null {
   const row = loadTransactionRowById(db, transactionId);
   if (!row) {
     return null;
@@ -39,10 +42,13 @@ export function getEnrichedTransaction(
   const categoryIndex = buildCategoryIndex(db, {
     translateNames: resolveCategoryTranslationEnabled(options.locale),
   });
-  return enrichTransactionRow(db, row, timeZone, categoryIndex, {
-    useCreditPurchaseDate: options.useCreditPurchaseDate === true,
-    locale: options.locale,
-  });
+  return {
+    ...enrichTransactionRow(db, row, timeZone, categoryIndex, {
+      useCreditPurchaseDate: options.useCreditPurchaseDate === true,
+      locale: options.locale,
+    }),
+    reconciliation: getTransactionReconciliation(db, transactionId),
+  };
 }
 
 export function listEnrichedTransactionPage(

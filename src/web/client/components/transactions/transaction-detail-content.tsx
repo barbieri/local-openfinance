@@ -27,6 +27,7 @@ import { ForeignCurrencyAmount } from '../format/ForeignCurrencyAmount.js';
 import { FormattedCurrency } from '../format/FormattedCurrency.js';
 import { ActionIconButton } from '../ui/EditIconButton.js';
 import type { TransferPairProposal } from './DetectTransfersDialog.js';
+import { DuplicateRelations } from './DuplicateRelations.js';
 import { PaymentDocumentFields } from './PaymentDocumentFields.js';
 import { TransactionClassificationForm } from './TransactionClassificationForm.js';
 import type { TransferRelatedLeg } from './TransferLinkTooltip.js';
@@ -943,6 +944,7 @@ export function TransactionDetailContent(props: TransactionDetailContentProps) {
   return (
     <div className="min-w-0 space-y-4 text-sm">
       <DeletedTransactionBanner transaction={transaction} />
+      <DuplicateRelations transaction={transaction} />
       <TransactionDetailFields transaction={transaction} />
       {props.assistReasoning ? (
         <p className="rounded bg-muted/40 px-3 py-2 text-sm text-muted-foreground">

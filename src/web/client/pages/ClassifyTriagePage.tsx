@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { resolveStoredCategorySelectId } from '../../../db/category-select-id.js';
 import { PrecomputeProgressView } from '../components/classify-triage/PrecomputeProgressView.js';
 import type { LabelRecord } from '../components/labels/LabelEditDialog.js';
+import { ReconciliationQueue } from '../components/transactions/ReconciliationQueue.js';
 import { TransactionEditPanel } from '../components/transactions/TransactionEditPanel.js';
 import type { ClassificationProposal } from '../components/transactions/transaction-classification-form-state.js';
 import type { TransactionDetailRow } from '../components/transactions/transaction-detail-types.js';
@@ -381,6 +382,7 @@ function ClassifyTriageContent({
         />
       </div>
 
+      <ReconciliationQueue />
       <TriageProgress precomputeUi={precomputeUi} loadError={loadError} />
       <TriageQueue
         isLoading={isLoading}

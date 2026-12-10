@@ -1,8 +1,12 @@
+import type { DuplicateDecision } from '../../../../db/transaction-duplicates.js';
 import type { TransferRelatedLeg } from './TransferLinkTooltip.js';
 
 export type TransactionDetailRow = {
+  readonly reconciliation?: { readonly pairs: readonly DuplicateDecision[] };
   readonly id: string;
   readonly account_id: string;
+  readonly account_display_name?: string;
+  readonly connector_name?: string | null;
   readonly account_type?: string;
   readonly local_date: string;
   readonly occurred_at: string;

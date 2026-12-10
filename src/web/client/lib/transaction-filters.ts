@@ -131,6 +131,7 @@ export function buildTransactionFilterSummary(
     summarizeTransfersFilter(filters, context),
     summarizeInstallmentsFilter(filters, context),
     summarizeDeletedFilter(filters, context),
+    summarizeDuplicatesFilter(filters, context),
     summarizeClassificationFilter(filters, context),
   ].filter((part): part is TransactionFilterSummaryPart => part !== null);
 }
@@ -335,6 +336,19 @@ function summarizeInstallmentsFilter(
   return null;
 }
 
+function summarizeDuplicatesFilter(
+  filters: Record<string, string | string[]>,
+  context: TransactionFilterSummaryContext,
+): TransactionFilterSummaryPart | null {
+  const value = filters['duplicates'];
+  if (value !== 'all' && value !== 'kept' && value !== 'excluded') return null;
+  return filterPart(
+    'duplicates',
+    context.t('filters.duplicates'),
+    context.t(`filters.duplicates.${value}`),
+  );
+}
+
 function summarizeDeletedFilter(
   filters: Record<string, string | string[]>,
   context: TransactionFilterSummaryContext,
@@ -448,6 +462,7 @@ function appendTransactionFilterParams(
     ['transfers', 'transfers'],
     ['installments', 'installments'],
     ['deleted', 'deleted'],
+    ['duplicates', 'duplicates'],
     ['classification', 'classification'],
     ['bill-id', 'bill-id'],
   ];

@@ -1,0 +1,2 @@
+ALTER TABLE transaction_upstream_observations ADD COLUMN observation_revision INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE transaction_upstream_observations ADD COLUMN dismissed_observation_revision INTEGER;
