@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { compareDuplicateTransactions } from '../../../../db/transaction-duplicate-likeness.js';
@@ -20,13 +20,16 @@ export function DuplicatePairDialog({
   ids,
   onClose,
   onSaved,
+  inline = false,
 }: {
+  readonly inline?: boolean;
   readonly ids: readonly string[];
   readonly onClose: () => void;
   readonly onSaved: () => void;
 }) {
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
+  const busy = useIsMutating({ mutationKey: ['triage-write'] }) > 0;
   const { data, isLoading, error } = useQuery({
     queryKey: ['duplicate-pair', ...ids, i18n.language],
     queryFn: () =>
@@ -43,6 +46,7 @@ export function DuplicatePairDialog({
     enabled: ids.length === 2 && ids[0] !== ids[1],
   });
   const mutation = useMutation({
+    mutationKey: ['triage-write'],
     mutationFn: (survivorId: string | null) =>
       apiJson('/api/transaction-duplicates', {
         method: 'POST',
@@ -97,8 +101,8 @@ export function DuplicatePairDialog({
       return selectedIds.has(excludedId) ? [] : [excludedId];
     }),
   );
-  return (
-    <Dialog open title={t('duplicates.title')} onClose={onClose} preventClose={mutation.isPending}>
+  const content = (
+    <>
       <p className="mb-4 text-sm text-muted-foreground">{t('duplicates.explanation')}</p>
       {(error || isLoading) && <p>{error?.message ?? t('triage.loading')}</p>}
       {data?.[0] && data[1] && (
@@ -209,6 +213,21 @@ export function DuplicatePairDialog({
               )}
               currency={row.account_currency}
             />
+            {row.credit_card?.purchase_date && (
+              <p className="text-sm">
+                {t('duplicates.observation.purchase')}{' '}
+                <FormattedDateTime value={row.credit_card.purchase_date} includeSeconds />
+              </p>
+            )}
+            {row.annotation?.category && (
+              <p className="text-sm">
+                {[row.annotation.category, row.annotation.subCategory].filter(Boolean).join(' / ')}
+              </p>
+            )}
+            <LabelBadgeList labels={row.annotation?.labelPresentations ?? []} />
+            {row.annotation?.notes && (
+              <p className="mt-2 whitespace-pre-wrap break-words text-sm">{row.annotation.notes}</p>
+            )}
             <p className="break-all text-xs text-muted-foreground">{row.id}</p>
             {row.deleted_at && <p>{t('softDelete.deletedBanner')}</p>}
             <p className="mt-3 text-sm">
@@ -230,9 +249,10 @@ export function DuplicatePairDialog({
             )}
             <button
               type="button"
-              className="mt-3 rounded border border-border px-3 py-2 disabled:opacity-50"
+              aria-label={`${t('duplicates.keepThis')} · ${row.id}`}
+              className="mt-3 min-h-11 rounded border border-border px-3 py-2 disabled:opacity-50"
               disabled={
-                mutation.isPending ||
+                busy ||
                 Boolean(row.deleted_at) ||
                 existingPairs.some((pair) => {
                   const loserId = ids.find((id) => id !== row.id);
@@ -260,12 +280,19 @@ export function DuplicatePairDialog({
       )}
       <button
         type="button"
-        className="mt-2 rounded border border-border px-3 py-2 disabled:opacity-50"
-        disabled={mutation.isPending || !data}
+        className="mt-2 min-h-11 rounded border border-border px-3 py-2 disabled:opacity-50"
+        disabled={busy || data?.length !== 2}
         onClick={() => mutation.mutate(null)}
       >
         {t('duplicates.separateChoice')}
       </button>
+    </>
+  );
+  return inline ? (
+    <section aria-label={t('duplicates.title')}>{content}</section>
+  ) : (
+    <Dialog open title={t('duplicates.title')} onClose={onClose} preventClose={mutation.isPending}>
+      {content}
     </Dialog>
   );
 }

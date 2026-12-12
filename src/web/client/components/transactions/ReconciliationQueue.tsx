@@ -1,130 +1,206 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import type { ReconciliationIssue } from '../../../../db/transaction-reconciliation.js';
+import type { UnifiedTriageItem } from '../../../triage-queue.js';
 import { apiJson } from '../../lib/api.js';
+import { withLocaleQuery } from '../../lib/api-locale.js';
 import { Confidence } from '../format/Confidence.js';
 import { FormattedDateTime } from '../format/dates.js';
-import { DuplicateComparisonView } from './DuplicateComparisonView.js';
 import { DuplicatePairDialog } from './DuplicatePairDialog.js';
-import { ReconciliationTransactionView } from './ReconciliationTransactionView.js';
+import { ObservationInstallmentSiblings } from './ObservationInstallmentSiblings.js';
+import {
+  ReconciliationDetailView,
+  ReconciliationTransactionView,
+} from './ReconciliationTransactionView.js';
+import type { TransactionDetailRow } from './transaction-detail-types.js';
 
-export function ReconciliationQueue() {
+export function ReconciliationQueueItem({
+  item,
+  onReviewed,
+}: {
+  readonly item: Exclude<UnifiedTriageItem, { kind: 'classification' }>;
+  readonly onReviewed: () => void;
+}) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
+  const busy = useIsMutating({ mutationKey: ['triage-write'] }) > 0;
   const dismiss = useMutation({
-    mutationFn: (issue: ReconciliationIssue) =>
-      apiJson('/api/transaction-reconciliation/dismiss', {
+    mutationKey: ['triage-write'],
+    mutationFn: async () => {
+      if (item.kind === 'lifecycle')
+        return apiJson('/api/transaction-reconciliation/dismiss-lifecycle', {
+          method: 'POST',
+          body: JSON.stringify({
+            events: item.issues.map((issue) => ({
+              transactionId: issue.transaction.id,
+              statusChangedAt: issue.statusChangedAt,
+            })),
+          }),
+        });
+      const issue = item.issue;
+      if (!('observation' in issue)) throw new Error('Only observations can be monitored');
+      return apiJson('/api/transaction-reconciliation/dismiss', {
         method: 'POST',
         body: JSON.stringify({
           transactionId: issue.transaction.id,
-          statusChangedAt: issue.statusChangedAt,
           observationRevision: issue.observationRevision,
         }),
-      }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['transaction-reconciliation'] }),
-  });
-  const [pair, setPair] = useState<readonly string[] | null>(null);
-  const [limit, setLimit] = useState(10);
-  const { data, isLoading, error } = useQuery({
-    queryKey: ['transaction-reconciliation'],
-    queryFn: () => apiJson<{ issues: ReconciliationIssue[] }>('/api/transaction-reconciliation'),
+      });
+    },
+    onSuccess: async () => {
+      onReviewed();
+      await queryClient.invalidateQueries();
+    },
+    onError: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['unified-triage'] });
+    },
   });
   return (
-    <section className="rounded border border-border p-3">
-      <h3 className="font-semibold">{t('duplicates.reviewTitle')}</h3>
-      <p className="text-sm text-muted-foreground">{t('duplicates.caution')}</p>
-      {(error || isLoading) && <p>{error?.message ?? t('triage.loading')}</p>}
-      {!isLoading && !error && data?.issues.length === 0 && <p>{t('duplicates.noIssues')}</p>}
-      {dismiss.error && <p role="alert">{dismiss.error.message}</p>}
-      <ul className="mt-3 flex flex-col gap-3">
-        {data?.issues.slice(0, limit).map((issue) => (
-          <li
-            key={`${issue.kind}:${issue.transaction.id}:${issue.related?.id ?? ''}`}
-            className="rounded border border-border p-2"
+    <section className="space-y-4 rounded-lg border border-border bg-background p-4 shadow-sm">
+      {item.kind === 'lifecycle' ? (
+        <>
+          <h3 className="font-semibold">
+            {t('triage.lifecycleGroup', { count: item.issues.length })}
+          </h3>
+          <p className="text-sm text-muted-foreground">{t('triage.lifecycleSafety')}</p>
+          <button
+            type="button"
+            disabled={busy}
+            className="min-h-11 rounded border border-border px-3 py-2 disabled:opacity-50"
+            onClick={() => dismiss.mutate()}
           >
-            <strong className="text-sm">
-              {t(`duplicates.flags.${issue.kind}`)}{' '}
-              {issue.comparison && <Confidence value={issue.comparison.likeness} />}
-            </strong>
-            <p className="text-xs text-muted-foreground">
-              {t(`duplicates.evidence.${issue.evidence}`, { defaultValue: issue.evidence })}
-            </p>
-            {[issue.transaction, ...(issue.related ? [issue.related] : [])].map((row) => (
-              <ReconciliationTransactionView key={row.id} row={row} />
+            {t('triage.dismissAllLifecycle', { count: item.issues.length })}
+          </button>
+          <ul className="max-h-96 space-y-3 overflow-y-auto">
+            {item.issues.map((issue) => (
+              <li key={issue.transaction.id} className="rounded border border-border p-3">
+                <p className="text-sm font-medium">{issue.evidence}</p>
+                <ReconciliationTransactionView row={issue.transaction} />
+              </li>
             ))}
-            {'observation' in issue && (
-              <div className="space-y-2 text-sm">
-                <p>
-                  {t('duplicates.observation.lastSeen')}{' '}
-                  {issue.observation.lastSeenAt ? (
-                    <FormattedDateTime value={issue.observation.lastSeenAt} includeSeconds />
-                  ) : (
-                    t('duplicates.observation.notRecorded')
-                  )}
+          </ul>
+        </>
+      ) : (
+        <>
+          <h3 className="flex flex-wrap items-center gap-2 font-semibold">
+            {t(`duplicates.flags.${item.issue.kind}`)}{' '}
+            {item.issue.comparison && <Confidence value={item.issue.comparison.likeness} />}
+          </h3>
+          <p className="text-sm text-muted-foreground">
+            {t(`duplicates.evidence.${item.issue.evidence}`, { defaultValue: item.issue.evidence })}
+          </p>
+          <p className="text-sm text-muted-foreground">{t('duplicates.caution')}</p>
+          {'observation' in item.issue ? (
+            <>
+              {item.candidatePairsElsewhere > 0 && (
+                <p className="text-sm text-muted-foreground">
+                  {t('triage.candidatePairsElsewhere', { count: item.candidatePairsElsewhere })}
                 </p>
-                <p>
-                  {t('duplicates.observation.lastChecked')}{' '}
-                  {issue.observation.lastCheckedAt ? (
-                    <FormattedDateTime value={issue.observation.lastCheckedAt} includeSeconds />
-                  ) : (
-                    t('duplicates.observation.notRecorded')
-                  )}
-                </p>
-                <p className="font-medium">{t(`duplicates.observation.${issue.recommendation}`)}</p>
-                <p className="text-xs text-muted-foreground">
-                  {t('duplicates.observation.safety')}
-                </p>
-                {issue.candidateSearchLimited && <p>{t('duplicates.observation.searchLimited')}</p>}
-                {issue.candidates.map((candidate) => (
-                  <div key={candidate.transaction.id} className="rounded border border-border p-2">
-                    <p>{t(`duplicates.evidence.${candidate.evidence}`)}</p>
-                    <ReconciliationTransactionView row={candidate.transaction} />
-                    <DuplicateComparisonView comparison={candidate.comparison} />
-                    <button
-                      type="button"
-                      className="rounded border border-border px-2 py-1"
-                      onClick={() => setPair([issue.transaction.id, candidate.transaction.id])}
-                    >
-                      {t('duplicates.reviewPair')}
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-            {issue.comparison && <DuplicateComparisonView comparison={issue.comparison} />}
-            {issue.kind !== 'possible_duplicate' && (
+              )}
+              <ObservationReview issue={item.issue} onReviewed={onReviewed} />
+              <p className="text-sm text-muted-foreground">{t('duplicates.observation.safety')}</p>
               <button
                 type="button"
-                className="mt-2 rounded border border-border px-2 py-1 text-sm"
-                disabled={dismiss.isPending}
-                onClick={() => dismiss.mutate(issue)}
+                disabled={busy}
+                className="min-h-11 rounded border border-border px-3 py-2 disabled:opacity-50"
+                onClick={() => dismiss.mutate()}
               >
-                {t(
-                  'observation' in issue
-                    ? 'duplicates.observation.monitorAction'
-                    : 'duplicates.dismiss',
-                )}
+                {t('duplicates.observation.monitorAction')}
               </button>
-            )}
-            {issue.related && (
-              <button
-                type="button"
-                className="mt-2 rounded border border-border px-2 py-1 text-sm"
-                onClick={() => setPair([issue.transaction.id, issue.related?.id ?? ''])}
-              >
-                {t('duplicates.reviewPair')}
-              </button>
-            )}
-          </li>
-        ))}
-      </ul>
-      {(data?.issues.length ?? 0) > limit && (
-        <button type="button" className="mt-3 underline" onClick={() => setLimit(limit + 10)}>
-          {t('duplicates.showMore')}
-        </button>
+            </>
+          ) : (
+            <DuplicatePairDialog
+              inline
+              ids={[item.issue.transaction.id, item.issue.related.id]}
+              onClose={() => {}}
+              onSaved={onReviewed}
+            />
+          )}
+        </>
       )}
-      {pair && <DuplicatePairDialog ids={pair} onClose={() => setPair(null)} onSaved={() => {}} />}
+      {dismiss.error && (
+        <p role="alert" className="text-sm text-destructive">
+          {dismiss.error.message}
+        </p>
+      )}
     </section>
+  );
+}
+
+function ObservationReview({
+  issue,
+  onReviewed,
+}: {
+  readonly issue: Extract<ReconciliationIssue, { kind: 'missing_upstream' | 'upstream_uncertain' }>;
+  readonly onReviewed: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="space-y-3">
+      <ObservedTransaction issue={issue} />
+      <p className="text-sm">
+        {t('duplicates.observation.lastSeen')}{' '}
+        {issue.observation.lastSeenAt ? (
+          <FormattedDateTime value={issue.observation.lastSeenAt} includeSeconds />
+        ) : (
+          t('duplicates.observation.notRecorded')
+        )}
+      </p>
+      <p className="text-sm">
+        {t('duplicates.observation.lastChecked')}{' '}
+        {issue.observation.lastCheckedAt ? (
+          <FormattedDateTime value={issue.observation.lastCheckedAt} includeSeconds />
+        ) : (
+          t('duplicates.observation.notRecorded')
+        )}
+      </p>
+      <p className="font-medium">{t(`duplicates.observation.${issue.recommendation}`)}</p>
+      {issue.candidateSearchLimited && <p>{t('duplicates.observation.searchLimited')}</p>}
+      {issue.candidates.map((candidate) => (
+        <div key={candidate.transaction.id} className="space-y-3 rounded border border-border p-3">
+          <p className="text-sm">{t(`duplicates.evidence.${candidate.evidence}`)}</p>
+          <DuplicatePairDialog
+            inline
+            ids={[issue.transaction.id, candidate.transaction.id]}
+            onClose={() => {}}
+            onSaved={onReviewed}
+          />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function ObservedTransaction({
+  issue,
+}: {
+  readonly issue: Extract<ReconciliationIssue, { kind: 'missing_upstream' | 'upstream_uncertain' }>;
+}) {
+  const { i18n, t } = useTranslation();
+  const { data, error, isLoading } = useQuery({
+    queryKey: ['transaction-detail', issue.transaction.id, i18n.language],
+    queryFn: () =>
+      apiJson<{ transaction: TransactionDetailRow }>(
+        withLocaleQuery(
+          `/api/transactions/${encodeURIComponent(issue.transaction.id)}`,
+          i18n.language,
+        ),
+      ),
+  });
+  const row = data?.transaction;
+  return (
+    <div className="space-y-3">
+      {row ? (
+        <ReconciliationDetailView row={row} />
+      ) : (
+        <ReconciliationTransactionView row={issue.transaction} />
+      )}
+      {(isLoading || error) && (
+        <p className="text-sm" role="status">
+          {error?.message ?? t('triage.loading')}
+        </p>
+      )}
+      {row && <ObservationInstallmentSiblings transaction={row} />}
+    </div>
   );
 }

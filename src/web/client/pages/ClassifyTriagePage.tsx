@@ -1,11 +1,12 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { resolveStoredCategorySelectId } from '../../../db/category-select-id.js';
+import { nextTriageItemId, selectTriageItem, type UnifiedTriageItem } from '../../triage-queue.js';
 import { PrecomputeProgressView } from '../components/classify-triage/PrecomputeProgressView.js';
 import type { LabelRecord } from '../components/labels/LabelEditDialog.js';
-import { ReconciliationQueue } from '../components/transactions/ReconciliationQueue.js';
+import { ReconciliationQueueItem } from '../components/transactions/ReconciliationQueue.js';
 import { TransactionEditPanel } from '../components/transactions/TransactionEditPanel.js';
 import type { ClassificationProposal } from '../components/transactions/transaction-classification-form-state.js';
 import type { TransactionDetailRow } from '../components/transactions/transaction-detail-types.js';
@@ -18,11 +19,6 @@ type TriageItem = {
   readonly proposal: ClassificationProposal | null;
   readonly confidence: number | null;
   readonly usedClassifier: boolean;
-};
-
-type TriageResponse = {
-  readonly items: readonly TriageItem[];
-  readonly pending: number;
 };
 
 type TriageSavePayload = {
@@ -85,39 +81,15 @@ function TriagePrecomputeControls({
   );
 }
 
-function useClassifyTriageQueries(precomputeRunning: boolean) {
-  const { data: stats, error: statsError } = useQuery({
-    queryKey: ['classify-triage-stats'],
-    queryFn: () => apiJson<{ pending: number }>('/api/classify/triage/stats'),
-    refetchInterval: precomputeRunning ? 2000 : false,
-  });
-
-  const {
-    data: queue,
-    isLoading,
-    error: queueError,
-  } = useQuery({
-    queryKey: ['classify-triage'],
-    queryFn: () => apiJson<TriageResponse>('/api/classify/triage?limit=1&offset=0'),
-    refetchInterval: precomputeRunning ? 2000 : false,
-  });
-
-  return {
-    stats,
-    queue,
-    isLoading,
-    loadError: statsError ?? queueError,
-    item: queue?.items[0] ?? null,
-  };
-}
-
 function useClassifyTriageMutations(
   item: TriageItem | null,
   queryClient: ReturnType<typeof useQueryClient>,
+  onReviewed: () => void,
 ) {
   const { t } = useTranslation();
 
   const applyMutation = useMutation({
+    mutationKey: ['triage-write'],
     mutationFn: async (payload: TriageSavePayload) => {
       if (!item) {
         return;
@@ -143,6 +115,7 @@ function useClassifyTriageMutations(
           ? t('transactionDetail.savedInstallments', { count: payload.totalInstallments ?? 0 })
           : t('triage.accepted'),
         {
+          position: 'top-right',
           action: {
             label: t('triage.openTransaction'),
             onClick: () => {
@@ -153,7 +126,9 @@ function useClassifyTriageMutations(
           },
         },
       );
+      onReviewed();
       await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['unified-triage'] }),
         queryClient.invalidateQueries({ queryKey: ['classify-triage'] }),
         queryClient.invalidateQueries({ queryKey: ['classify-triage-stats'] }),
         queryClient.invalidateQueries({ queryKey: ['transactions'] }),
@@ -165,6 +140,7 @@ function useClassifyTriageMutations(
   });
 
   const dismissMutation = useMutation({
+    mutationKey: ['triage-write'],
     mutationFn: async () => {
       if (!item) {
         return;
@@ -172,7 +148,9 @@ function useClassifyTriageMutations(
       await apiJson(`/api/classify/triage/${item.entryId}/dismiss`, { method: 'POST' });
     },
     onSuccess: async () => {
-      toast.message(t('triage.skipped'));
+      toast.message(t('triage.skipped'), { position: 'top-right' });
+      onReviewed();
+      await queryClient.invalidateQueries({ queryKey: ['unified-triage'] });
       await queryClient.invalidateQueries({ queryKey: ['classify-triage'] });
       await queryClient.invalidateQueries({ queryKey: ['classify-triage-stats'] });
     },
@@ -190,6 +168,7 @@ function useClassifyTriagePrecompute(queryClient: ReturnType<typeof useQueryClie
   return usePrecomputeBackgroundJob({
     onDone: () => {
       toast.success(t('triage.precomputeDone'));
+      void queryClient.invalidateQueries({ queryKey: ['unified-triage'] });
       void queryClient.invalidateQueries({ queryKey: ['classify-triage'] });
       void queryClient.invalidateQueries({ queryKey: ['classify-triage-stats'] });
     },
@@ -253,7 +232,7 @@ function TriageQueue({
     readonly isPending: boolean;
     mutate: (payload: TriageSavePayload) => void;
   };
-  readonly dismissMutation: { mutate: () => void };
+  readonly dismissMutation: { readonly isPending: boolean; mutate: () => void };
 }) {
   return (
     <>
@@ -303,6 +282,7 @@ function TriageTransactionPanel({
   Parameters<typeof TriageQueue>[0],
   'item' | 'transactionLoading' | 'transaction' | 'labelById' | 'applyMutation' | 'dismissMutation'
 >) {
+  const busy = useIsMutating({ mutationKey: ['triage-write'] }) > 0;
   if (!item || transactionLoading || !transaction) {
     return null;
   }
@@ -316,7 +296,7 @@ function TriageTransactionPanel({
         labelById={labelById}
         initialProposal={item.proposal}
         titleMeta={{ confidence: item.confidence, usedClassifier: item.usedClassifier }}
-        savePending={applyMutation.isPending}
+        savePending={busy}
         onDismiss={() => dismissMutation.mutate()}
         onSaved={async () => {}}
         onTriageSave={(payload) => applyMutation.mutate(payload)}
@@ -325,132 +305,134 @@ function TriageTransactionPanel({
   );
 }
 
-function ClassifyTriageContent({
-  clearPending,
-  setClearPending,
-  precomputeUi,
-  canAbort,
-  startPrecompute,
-  abort,
-  pending,
-  loadError,
-  isLoading,
+function ClassificationReview({
   item,
-  transactionLoading,
-  transaction,
-  labelById,
-  applyMutation,
-  dismissMutation,
+  onReviewed,
 }: {
-  readonly clearPending: boolean;
-  readonly setClearPending: (value: boolean) => void;
-  readonly precomputeUi: ReturnType<typeof usePrecomputeBackgroundJob>['uiState'];
-  readonly canAbort: boolean;
-  readonly startPrecompute: (clearPending: boolean) => Promise<void>;
-  readonly abort: () => Promise<void>;
-  readonly pending: number;
-  readonly loadError: Error | null;
-  readonly isLoading: boolean;
-  readonly item: TriageItem | null;
-  readonly transactionLoading: boolean;
-  readonly transaction: TransactionDetailRow | null;
-  readonly labelById: Record<string, LabelRecord>;
-  readonly applyMutation: {
-    readonly isPending: boolean;
-    mutate: (payload: TriageSavePayload) => void;
-  };
-  readonly dismissMutation: { mutate: () => void };
+  readonly item: Extract<UnifiedTriageItem, { kind: 'classification' }>;
+  readonly onReviewed: () => void;
 }) {
-  const { t } = useTranslation();
-
+  const { i18n } = useTranslation();
+  const queryClient = useQueryClient();
+  const suggestion = item.suggestion;
+  const { data: labelsData } = useQuery({
+    queryKey: ['annotation-labels'],
+    queryFn: () => apiJson<{ byId: Record<string, LabelRecord> }>('/api/annotation-labels'),
+  });
+  const { data, isLoading } = useQuery({
+    queryKey: ['transaction-detail', suggestion.entryId, i18n.language],
+    queryFn: () =>
+      apiJson<{ transaction: TransactionDetailRow }>(
+        withLocaleQuery(
+          `/api/transactions/${encodeURIComponent(suggestion.entryId)}`,
+          i18n.language,
+        ),
+      ),
+  });
+  const { applyMutation, dismissMutation } = useClassifyTriageMutations(
+    suggestion,
+    queryClient,
+    onReviewed,
+  );
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-lg font-semibold">{t('triage.title')}</h2>
-          <p className="text-sm text-muted-foreground">
-            {t('triage.pendingCount', { count: pending })}
-          </p>
-        </div>
-        <TriagePrecomputeControls
-          clearPending={clearPending}
-          running={precomputeUi.running}
-          canAbort={canAbort}
-          onClearPendingChange={setClearPending}
-          onStart={() => void startPrecompute(clearPending)}
-          onAbort={() => void abort()}
-        />
-      </div>
-
-      <ReconciliationQueue />
-      <TriageProgress precomputeUi={precomputeUi} loadError={loadError} />
-      <TriageQueue
-        isLoading={isLoading}
-        item={item}
-        transactionLoading={transactionLoading}
-        transaction={transaction}
-        labelById={labelById}
-        applyMutation={applyMutation}
-        dismissMutation={dismissMutation}
-      />
-    </div>
+    <TriageQueue
+      isLoading={false}
+      item={suggestion}
+      transactionLoading={isLoading}
+      transaction={data?.transaction ?? null}
+      labelById={labelsData?.byId ?? {}}
+      applyMutation={applyMutation}
+      dismissMutation={dismissMutation}
+    />
   );
 }
 
 export function ClassifyTriagePage() {
-  const { i18n } = useTranslation();
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [clearPending, setClearPending] = useState(false);
-
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const busy = useIsMutating({ mutationKey: ['triage-write'] }) > 0;
   const {
     uiState: precomputeUi,
     startPrecompute,
     abort,
     canAbort,
   } = useClassifyTriagePrecompute(queryClient);
-
-  const { stats, queue, isLoading, loadError, item } = useClassifyTriageQueries(
-    precomputeUi.running,
-  );
-
-  const { data: labelsData } = useQuery({
-    queryKey: ['annotation-labels'],
-    queryFn: () => apiJson<{ byId: Record<string, LabelRecord> }>('/api/annotation-labels'),
+  const { data, isLoading, error } = useQuery({
+    queryKey: ['unified-triage'],
+    queryFn: () => apiJson<{ items: UnifiedTriageItem[] }>('/api/triage/queue'),
+    refetchInterval: precomputeUi.running && !busy ? 2000 : false,
   });
-  const labelById = labelsData?.byId ?? {};
-
-  const { data: transactionData, isLoading: transactionLoading } = useQuery({
-    queryKey: ['transaction-detail', item?.entryId, i18n.language],
-    queryFn: () =>
-      apiJson<{ transaction: TransactionDetailRow }>(
-        withLocaleQuery(`/api/transactions/${item?.entryId}`, i18n.language),
-      ),
-    enabled: item !== null,
-  });
-
-  const transaction = transactionData?.transaction ?? null;
-
-  const { applyMutation, dismissMutation } = useClassifyTriageMutations(item, queryClient);
-
-  const pending = stats?.pending ?? queue?.pending ?? 0;
-
+  const items = data?.items ?? [];
+  const item = selectTriageItem(items, selectedId);
+  const index = items.findIndex((entry) => entry.id === item?.id);
+  const move = (id: string | null) => {
+    setSelectedId(id);
+    heading.current?.focus();
+  };
+  const advance = () => move(item ? nextTriageItemId(items, item.id) : null);
   return (
-    <ClassifyTriageContent
-      clearPending={clearPending}
-      setClearPending={setClearPending}
-      precomputeUi={precomputeUi}
-      canAbort={canAbort}
-      startPrecompute={startPrecompute}
-      abort={abort}
-      pending={pending}
-      loadError={loadError}
-      isLoading={isLoading}
-      item={item}
-      transactionLoading={transactionLoading}
-      transaction={transaction}
-      labelById={labelById}
-      applyMutation={applyMutation}
-      dismissMutation={dismissMutation}
-    />
+    <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2
+            ref={heading}
+            tabIndex={-1}
+            className="text-lg font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+          >
+            {t('triage.title')}
+          </h2>
+          <p className="text-sm text-muted-foreground">{t('triage.queueOrder')}</p>
+        </div>
+        <TriagePrecomputeControls
+          clearPending={clearPending}
+          running={precomputeUi.running || busy}
+          canAbort={canAbort}
+          onClearPendingChange={setClearPending}
+          onStart={() => void startPrecompute(clearPending)}
+          onAbort={() => void abort()}
+        />
+      </div>
+      <TriageProgress precomputeUi={precomputeUi} loadError={error} />
+      <TriageLoading show={isLoading} />
+      <TriageEmpty show={!isLoading && !error && !item} />
+      {item && (
+        <>
+          <nav
+            aria-label={t('triage.queueNavigation')}
+            className="flex flex-wrap items-center gap-2 rounded border border-border p-3"
+          >
+            <p role="status" className="mr-auto text-sm">
+              {t('triage.queueProgress', { current: index + 1, count: items.length })} ·{' '}
+              {t(`triage.kinds.${item.kind}`)}
+            </p>
+            <button
+              type="button"
+              disabled={busy || items.length < 2}
+              className="min-h-11 rounded border border-border px-3 py-2 disabled:opacity-50"
+              onClick={() => move(items[(index - 1 + items.length) % items.length]?.id ?? null)}
+            >
+              {t('triage.previous')}
+            </button>
+            <button
+              type="button"
+              disabled={busy || items.length < 2}
+              className="min-h-11 rounded border border-border px-3 py-2 disabled:opacity-50"
+              onClick={advance}
+            >
+              {t('triage.skipForNow')}
+            </button>
+          </nav>
+          <p className="text-xs text-muted-foreground">{t('triage.skipSafety')}</p>
+          {item.kind === 'classification' ? (
+            <ClassificationReview key={item.id} item={item} onReviewed={advance} />
+          ) : (
+            <ReconciliationQueueItem key={item.id} item={item} onReviewed={advance} />
+          )}
+        </>
+      )}
+    </div>
   );
 }

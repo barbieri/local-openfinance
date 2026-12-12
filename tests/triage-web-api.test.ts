@@ -66,6 +66,45 @@ describe('classify triage web API', () => {
     expect(detail.transaction.id).toBe('tx-1');
   });
 
+  it('uses exactly the existing eligible classification scope in the unified queue and advances after explicit dismissal', async () => {
+    const db = new DatabaseSync(':memory:');
+    migrateDatabase(db);
+    seedTriageTransaction(db);
+    try {
+      db.exec(`INSERT INTO transactions(id, account_id, occurred_at, amount_cents, currency, raw_json, synced_at)
+        VALUES ('deleted', 'acct-1', '2026-12-10', -300, 'BRL', '{}', '2026-12-10'),
+          ('annotated', 'acct-1', '2026-12-09', -400, 'BRL', '{}', '2026-12-10');
+        UPDATE transactions SET deleted_at = '2026-12-10' WHERE id = 'deleted';
+        INSERT INTO entry_annotations(id, entry_type, entry_id, source, created_at, updated_at)
+        VALUES ('note', 'transaction', 'annotated', 'manual', '2026-12-10', '2026-12-10');
+        INSERT INTO annotation_assist_suggestions(entry_type, entry_id, status, proposal_json, examples_json, used_classifier, computed_at, review_status)
+        SELECT 'transaction', id, 'ok', '{"categoryOverrideId":null,"categoryId":null,"subCategoryId":null,"labelIds":[],"notes":null}', '[]', 0, '2026-12-10', 'pending' FROM transactions WHERE id <> 'tx-1';`);
+      process.env['LOCAL_OPENFINANCE_WEB_TOKEN'] = 'test-token';
+      const app = createWebApp({
+        db,
+        resolved: { config: { storage: { databasePath: ':memory:' }, annotation: {} } } as never,
+        jobs: new BackgroundJobManager(),
+      });
+      const headers = { Authorization: 'Bearer test-token' };
+      const queue = await app.request('/api/triage/queue', { headers });
+      await expect(queue.json()).resolves.toMatchObject({
+        items: [
+          { id: 'classification:tx-1', kind: 'classification', suggestion: { entryId: 'tx-1' } },
+        ],
+      });
+      const dismissed = await app.request('/api/classify/triage/tx-1/dismiss', {
+        method: 'POST',
+        headers,
+      });
+      expect(dismissed.status).toBe(200);
+      await expect((await app.request('/api/triage/queue', { headers })).json()).resolves.toEqual({
+        items: [],
+      });
+    } finally {
+      db.close();
+    }
+  });
+
   it('soft deletes only explicit transaction ids and keeps a deleted detail permalink readable', async () => {
     const db = new DatabaseSync(':memory:');
     migrateDatabase(db);
@@ -387,5 +426,66 @@ describe('classify triage web API', () => {
     expect(res.status).toBe(404);
     expect(res.headers.get('content-type')).toContain('application/json');
     await expect(res.json()).resolves.toEqual({ error: 'Not found' });
+  });
+});
+
+describe('read-only observation installment review', () => {
+  it('adds opt-in enriched siblings in stable occurrence order without including deleted installments or changing data', async () => {
+    const db = new DatabaseSync(':memory:');
+    migrateDatabase(db);
+    seedTriageTransaction(db);
+    try {
+      const add =
+        db.prepare(`INSERT INTO transactions(id,account_id,occurred_at,amount_cents,currency,description,status,raw_json,synced_at,deleted_at)
+        VALUES (?, 'acct-1', ?, -1000, 'BRL', ?, 'POSTED', ?, '2026-12-10', ?)`);
+      for (const [id, number, time, deleted] of [
+        ['anchor', 3, '2026-12-10T12:00:00Z', null],
+        ['first', 1, '2026-10-10T12:00:00Z', null],
+        ['second', 2, '2026-11-10T12:00:00Z', null],
+        ['deleted', 4, '2027-01-10T12:00:00Z', '2026-12-10'],
+      ] as const)
+        add.run(
+          id,
+          time,
+          `Appliance ${number}/6`,
+          JSON.stringify({
+            creditCardMetadata: {
+              installmentNumber: number,
+              totalInstallments: 6,
+              cardNumber: '1234',
+              purchaseDate: '2026-10-10T12:00:00Z',
+            },
+          }),
+          deleted,
+        );
+      db.exec(
+        `INSERT INTO entry_annotations(id,entry_type,entry_id,notes,source,created_at,updated_at) VALUES ('accepted','transaction','second','Accepted sibling note','manual','2026-12-10','2026-12-10');`,
+      );
+      process.env['LOCAL_OPENFINANCE_WEB_TOKEN'] = 'test-token';
+      const app = createWebApp({
+        db,
+        resolved: { config: { storage: { databasePath: ':memory:' }, annotation: {} } } as never,
+        jobs: new BackgroundJobManager(),
+      });
+      const headers = { Authorization: 'Bearer test-token' };
+      const before = db.prepare('SELECT * FROM transactions ORDER BY id').all();
+      const response = await app.request(
+        '/api/transactions/anchor/installment-plan?include-siblings=true&locale=en-US',
+        { headers },
+      );
+      expect(response.status).toBe(200);
+      const result = (await response.json()) as {
+        plan: { siblings: { id: string; annotation: { notes: string } | null }[] };
+      };
+      expect(result.plan.siblings.map((row) => row.id)).toEqual(['second', 'first']);
+      expect(result.plan.siblings[0]?.annotation?.notes).toBe('Accepted sibling note');
+      const standard = await app.request('/api/transactions/anchor/installment-plan', { headers });
+      expect(
+        ((await standard.json()) as { plan: Record<string, unknown> }).plan,
+      ).not.toHaveProperty('siblings');
+      expect(db.prepare('SELECT * FROM transactions ORDER BY id').all()).toEqual(before);
+    } finally {
+      db.close();
+    }
   });
 });

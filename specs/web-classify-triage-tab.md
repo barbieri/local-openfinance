@@ -2,8 +2,8 @@
 
 ## Scope
 
-The Classify triage tab reviews precomputed classification suggestions one
-transaction at a time.
+The Classify triage tab reviews classification suggestions, duplicate pairs and
+upstream observations in one shared, one-item-at-a-time queue.
 
 Implementation:
 
@@ -15,28 +15,43 @@ Implementation:
 
 ## Queue
 
-The tab fetches queue and stats:
+The tab fetches `GET /api/triage/queue`. The response contains a typed snapshot
+of classification, reconciliation and grouped lifecycle items. Classification
+eligibility uses `listTriageQueue` unchanged, including annotation, visibility,
+soft-delete, proposal validity and review-status filters. Existing classification
+queue and stats APIs remain available.
 
-- `GET /api/classify/triage?limit=1&offset=0`
-- `GET /api/classify/triage/stats`
+Items sort by transaction occurrence instant, newest first. Duplicate pairs use
+the later occurrence of their two entries. Observations with inline candidate
+reviews use the newest occurrence among the observed entry and its displayed
+candidates, so a pair keeps its chronological position when owned by a warning. Equivalent timestamp offsets compare
+as the same instant. Stable item IDs break ties. Dates and times are displayed
+in the browser's local time zone. Lifecycle status updates form one queue item
+at their newest transaction's position. Lifecycle selection loads up to 1,000
+undismissed status events independently of the 200 observation warnings and
+200 duplicate pairs, so status volume cannot starve actionable review. Its count and explicit Dismiss all
+button cover only the status event versions in that snapshot.
 
-The queue renders one item at a time.
+The queue shows the current position and remaining item count. Previous and
+Next / skip for now wrap through pending items without writing or acknowledging
+anything. Explicit successful actions advance to the next snapshot item, then
+refresh the authoritative queue. Selection uses stable IDs, with a first-item
+fallback if an external update removes the selected item. Navigation and all
+triage writes are disabled while a triage mutation is pending. Navigation moves
+keyboard focus to the queue heading and announces progress through a live status.
+Classification editors are keyed by transaction ID so forms do not leak between
+items. Detail errors remain visible instead of displaying an unrelated item.
 
-Each queue item uses the shared `TransactionEditPanel` with `mode=triage`.
+Each classification item uses the shared `TransactionEditPanel` in triage mode.
+Details use `GET /api/transactions/:id` with `withLocaleQuery()`.
 
-The transaction details are fetched from:
-
-- `GET /api/transactions/:id`
-
-Locale is included through `withLocaleQuery()`.
-
-## Accept and skip
+## Accept and dismiss a classification suggestion
 
 Accept saves through:
 
 - `POST /api/classify/triage/:id/apply`
 
-Skip dismisses through:
+Dismiss suggestion persists acknowledgement through:
 
 - `POST /api/classify/triage/:id/dismiss`
 
@@ -61,7 +76,8 @@ When applied, the success toast reports the total installment count.
 It includes an action that opens the classified transaction in a new tab.
 
 The transaction editor action area stays visible at the bottom while the
-editor content scrolls.
+editor content scrolls. Classification confirmation toasts use the top-right
+position so they do not cover the sticky decision buttons during rapid review.
 
 The triage editor content stays top aligned, with any extra space between the
 raw JSON and the action area. The action area sits at the viewport bottom even
@@ -172,8 +188,8 @@ Requires `annotation.embedding` in config.
 
 ## Transaction reconciliation
 
-The tab also loads `GET /api/transaction-reconciliation` independently from
-classification suggestions. It exposes refreshed lifecycle status, missing
+The unified snapshot includes issues from the same source as
+`GET /api/transaction-reconciliation`. It exposes refreshed lifecycle status, missing
 upstream, inconclusive upstream checks, and possible duplicate pairs. A degraded
 provider response is not proof of deletion or supersession.
 
@@ -198,8 +214,9 @@ the existing colored percentage component. Exact values are an eligibility gate,
 not a scoring factor. Side-by-side review shows payer and receiver names and
 documents, description likeness, status, and local-calendar date difference.
 Receiver-document conflicts cap the score and prevent weak description proposals.
-These review-only candidates never automatically change accounting totals. The queue is bounded to
-200 issues after scanning up to 2,000 recent candidate pairs; old pairs can still
+These review-only candidates never automatically change accounting totals. Duplicate selection is bounded to
+200 pairs after scanning up to 2,000 recent candidate pairs, independently of
+the observation and lifecycle budgets; old pairs can still
 be selected manually. Separate-pair decisions suppress future proposals.
 
 Exact unambiguous `PENDING`/`POSTED` lifecycle copies are automatically resolved
@@ -231,9 +248,14 @@ are not proposed. A manually excluded observed entry has no candidates.
 
 One exact purchase/installment candidate is a possible replacement to review.
 Multiple candidates or ordinary nearby similarities are ambiguous. No candidates
-means keep and monitor, not proof the entry is absent or valid. Each candidate opens
-the existing pair-review dialog, preserving explicit survivor choices, relationship
-constraints and annotations. Transaction links open details in another tab.
+means keep and monitor, not proof the entry is absent or valid. Each candidate expands the shared pair review inline, preserving explicit
+survivor choices, relationship constraints and annotations. A pair exposed by an
+observation does not also appear as a standalone duplicate queue item. Pair IDs
+are canonicalized so reversed proposals do not repeat. Reciprocal observation
+candidates use one deterministic observation owner per pair; both warnings and
+monitor actions remain available, with an explanation on the non-owner warning. Observation warnings
+remain pending after pair decisions until explicitly monitored. Accepted
+classification categories, label names and notes are shown without navigation. Transaction links open details in another tab.
 
 Keep and monitor acknowledges only the current observation revision through the
 existing dismissal endpoint. Its explanation states that accounting and annotations
@@ -288,3 +310,37 @@ return to present followed by a new absence, advances it and resurfaces the
 warning. Old revisions receive HTTP 409. Observations remain stored for audit.
 Confirmed excluded duplicate entries do not add observation warning cards;
 their evidence remains accessible through transaction detail.
+
+### Atomic lifecycle batch acknowledgement
+
+`POST /api/transaction-reconciliation/dismiss-lifecycle` accepts `events`, an
+array of 1 to 1,000 distinct `{ transactionId, statusChangedAt }` objects. Extra
+event fields, observation tokens, duplicate IDs and empty tokens receive HTTP
+400. Authentication and CSRF rules are the same as other writes.
+
+The route validates the exact undismissed lifecycle event tokens, makes one
+full timestamped SQLite backup for a file-backed database, starts an immediate
+transaction, and revalidates all tokens before updating any acknowledgement.
+A stale or already acknowledged token receives HTTP 409 with no partial batch
+acknowledgement. Backup failure prevents writes; SQL failure rolls back the whole
+batch. This endpoint changes only `dismissed_status_changed_at`. It cannot
+acknowledge missing/inconclusive observation revisions, alter transactions,
+classifications or duplicate relationships. An observation may have a separate
+status notice; acknowledging that notice does not dismiss its warning.
+
+No schema migration is required. Queue reads and navigation have no financial
+or acknowledgement side effects. Duplicate decisions still use the existing
+explicit survivor/separate API and its backup and relationship safeguards.
+
+### Inline installment siblings
+
+Missing and inconclusive installment observations also load
+`GET /api/transactions/:id/installment-plan?include-siblings=true` with locale.
+The opt-in response adds enriched `siblings`, ordered by occurrence instant
+newest first and ID for ties. The default response remains unchanged. Sibling
+selection reuses the existing installment-plan grouping and excludes deleted
+rows. It is not duplicate evidence and does not relax reconciliation matching.
+Each sibling is expanded read-only with account, status, amount, occurrence,
+installment and purchase identity, accepted classification, labels and notes.
+Loading, failures and an empty recorded plan are explicit. No navigation is
+required and this section adds no mutation actions.

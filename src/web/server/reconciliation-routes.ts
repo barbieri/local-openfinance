@@ -1,19 +1,46 @@
 import { randomUUID } from 'node:crypto';
 import type { Hono } from 'hono';
+import { listTriageQueue } from '../../annotation/assist-suggestions.js';
 import { backupDatabase } from '../../db/database-health.js';
 import { decideDuplicatePair } from '../../db/transaction-duplicates.js';
 import {
   dismissLifecycleNotification,
+  dismissLifecycleNotifications,
   dismissObservationNotification,
   listReconciliationIssues,
 } from '../../db/transaction-reconciliation.js';
 import { readRecord } from '../../openfinance/money.js';
+import { buildUnifiedTriageQueue } from '../triage-queue.js';
 import type { WebServerContext } from './context.js';
 
 export function registerReconciliationRoutes(app: Hono, ctx: WebServerContext): void {
   app.get('/api/transaction-reconciliation', (c) =>
     c.json({ issues: listReconciliationIssues(ctx.db) }),
   );
+  app.get('/api/triage/queue', (c) =>
+    c.json({
+      items: buildUnifiedTriageQueue(
+        listTriageQueue(ctx.db, { limit: -1, offset: 0 }),
+        listReconciliationIssues(ctx.db),
+      ),
+    }),
+  );
+  app.post('/api/transaction-reconciliation/dismiss-lifecycle', async (c) => {
+    const body = await c.req.json<unknown>().catch(() => null);
+    const events = parseLifecycleEvents(readRecord(body));
+    if (!events)
+      return c.json({ error: 'Expected 1 to 1000 distinct lifecycle event tokens' }, 400);
+    const databasePath = ctx.resolved.config.storage.databasePath;
+    const dismissed = dismissLifecycleNotifications(ctx.db, events, () => {
+      if (databasePath !== ':memory:')
+        backupDatabase(
+          ctx.db,
+          `${databasePath}.${Date.now()}-${randomUUID()}-before-lifecycle-batch-dismissal.sqlite`,
+        );
+    });
+    if (!dismissed) return c.json({ error: 'Notifications changed. Refresh and try again.' }, 409);
+    return c.json({ dismissed: events.length });
+  });
   app.post('/api/transaction-reconciliation/dismiss', async (c) => {
     let body: Record<string, unknown> | null;
     try {
@@ -101,4 +128,32 @@ function parseDuplicateSelection(
   if (decision === 'duplicate' && typeof survivor === 'string' && ids.includes(survivor))
     return { ids, survivor };
   return null;
+}
+
+function parseLifecycleEvents(
+  body: Record<string, unknown> | null,
+): { transactionId: string; statusChangedAt: string }[] | null {
+  const events = body?.['events'];
+  if (!Array.isArray(events) || events.length === 0 || events.length > 1000) return null;
+  const result: { transactionId: string; statusChangedAt: string }[] = [];
+  const seen = new Set<string>();
+  for (const value of events) {
+    const event = readRecord(value);
+    const transactionId = event?.['transactionId'];
+    const statusChangedAt = event?.['statusChangedAt'];
+    if (
+      typeof transactionId !== 'string' ||
+      !transactionId.trim() ||
+      typeof statusChangedAt !== 'string' ||
+      !statusChangedAt.trim() ||
+      Object.keys(event ?? {}).some(
+        (key) => key !== 'transactionId' && key !== 'statusChangedAt',
+      ) ||
+      seen.has(transactionId)
+    )
+      return null;
+    seen.add(transactionId);
+    result.push({ transactionId, statusChangedAt });
+  }
+  return result;
 }

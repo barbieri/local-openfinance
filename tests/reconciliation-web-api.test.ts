@@ -234,3 +234,90 @@ describe('reconciliation web API', () => {
     }
   });
 });
+
+describe('lifecycle batch acknowledgement', () => {
+  it('rejects mixed tokens and stale batches atomically and acknowledges only exact lifecycle versions', async () => {
+    const { db, app } = await fixture();
+    try {
+      db.exec(`INSERT INTO transactions(id, account_id, occurred_at, amount_cents, currency, raw_json, synced_at)
+        VALUES ('second', 'account', '2026-12-06', -100, 'BRL', '{}', '2026-12-10');
+        INSERT INTO transaction_upstream_observations(transaction_id, last_checked_at, outcome, observation_revision, status_changed_at)
+        VALUES ('event', '2026-12-10', 'uncertain', 3, 'v1'), ('second', '2026-12-10', 'missing', 4, 'v2');`);
+      const before = db.prepare('SELECT * FROM transactions ORDER BY id').all();
+      const post = (events: unknown) =>
+        app.request('/api/transaction-reconciliation/dismiss-lifecycle', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ events }),
+        });
+      expect(
+        (
+          await app.request('/api/transaction-reconciliation/dismiss-lifecycle', {
+            method: 'POST',
+            body: JSON.stringify({ events: [{ transactionId: 'event', statusChangedAt: 'v1' }] }),
+          })
+        ).status,
+      ).toBe(401);
+      for (const events of [
+        [],
+        [{ transactionId: 'event', observationRevision: 3 }],
+        [{ transactionId: 'event', statusChangedAt: 'v1', observationRevision: 3 }],
+        [
+          { transactionId: 'event', statusChangedAt: 'v1' },
+          { transactionId: 'event', statusChangedAt: 'v1' },
+        ],
+      ]) {
+        expect((await post(events)).status).toBe(400);
+      }
+      expect(
+        (
+          await post([
+            { transactionId: 'event', statusChangedAt: 'v1' },
+            { transactionId: 'second', statusChangedAt: 'old' },
+          ])
+        ).status,
+      ).toBe(409);
+      expect(
+        db
+          .prepare(
+            'SELECT dismissed_status_changed_at FROM transaction_upstream_observations WHERE transaction_id = ?',
+          )
+          .get('event')?.['dismissed_status_changed_at'],
+      ).toBeNull();
+      expect(
+        (
+          await post([
+            { transactionId: 'event', statusChangedAt: 'v1' },
+            { transactionId: 'second', statusChangedAt: 'v2' },
+          ])
+        ).status,
+      ).toBe(200);
+      expect(
+        db
+          .prepare(
+            'SELECT transaction_id, dismissed_status_changed_at, dismissed_observation_revision FROM transaction_upstream_observations ORDER BY transaction_id',
+          )
+          .all(),
+      ).toEqual([
+        {
+          transaction_id: 'event',
+          dismissed_status_changed_at: 'v1',
+          dismissed_observation_revision: null,
+        },
+        {
+          transaction_id: 'second',
+          dismissed_status_changed_at: 'v2',
+          dismissed_observation_revision: null,
+        },
+      ]);
+      expect(db.prepare('SELECT * FROM transactions ORDER BY id').all()).toEqual(before);
+      expect((await post([{ transactionId: 'event', statusChangedAt: 'v1' }])).status).toBe(409);
+      db.exec(
+        "UPDATE transaction_upstream_observations SET status_changed_at = 'v3' WHERE transaction_id = 'event'",
+      );
+      expect((await post([{ transactionId: 'event', statusChangedAt: 'v1' }])).status).toBe(409);
+    } finally {
+      db.close();
+    }
+  });
+});

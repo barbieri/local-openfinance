@@ -82,19 +82,11 @@ function listObservationIssues(db: DatabaseSync): ReconciliationIssue[] {
     FROM transaction_upstream_observations o JOIN transactions t ON t.id = o.transaction_id JOIN accounts a ON a.id = t.account_id LEFT JOIN account_labels al ON al.account_id = a.id LEFT JOIN entry_annotations ea ON ea.entry_type = 'transaction' AND ea.entry_id = t.id
     WHERE t.account_id NOT IN (SELECT account_id FROM account_group_members WHERE is_canonical = 0)
     AND NOT ${confirmedDuplicateSql('excluded')}
-    AND ((o.outcome <> 'present' AND o.observation_revision IS NOT o.dismissed_observation_revision) OR (o.status_changed_at IS NOT NULL AND o.status_changed_at IS NOT o.dismissed_status_changed_at))
+    AND o.outcome <> 'present' AND o.observation_revision IS NOT o.dismissed_observation_revision
     ORDER BY o.last_checked_at DESC, t.id LIMIT 200
   `)
     .all() as (ReconciliationRow & Record<string, unknown>)[];
   for (const row of observed) {
-    if (row['status_changed_at'] && row['status_changed_at'] !== row['dismissed_status_changed_at'])
-      issues.push({
-        kind: 'stale',
-        statusChangedAt: String(row['status_changed_at']),
-        transaction: presentTransaction(row),
-        related: null,
-        evidence: `${String(row['previous_status'])} → ${row.status ?? '?'}`,
-      });
     if (
       row['outcome'] !== 'present' &&
       row['observation_revision'] !== row['dismissed_observation_revision']
@@ -117,6 +109,30 @@ function listObservationIssues(db: DatabaseSync): ReconciliationIssue[] {
     }
   }
   return issues;
+}
+
+function listLifecycleIssues(db: DatabaseSync): ReconciliationIssue[] {
+  const rows = db
+    .prepare(`
+    SELECT t.*, a.currency AS account_currency, a.type AS account_type,
+      coalesce(al.name, a.name) AS account_name, o.previous_status, o.status_changed_at
+    FROM transaction_upstream_observations o
+    JOIN transactions t ON t.id = o.transaction_id
+    JOIN accounts a ON a.id = t.account_id
+    LEFT JOIN account_labels al ON al.account_id = a.id
+    WHERE t.account_id NOT IN (SELECT account_id FROM account_group_members WHERE is_canonical = 0)
+      AND NOT ${confirmedDuplicateSql('excluded')}
+      AND o.status_changed_at IS NOT NULL AND o.status_changed_at IS NOT o.dismissed_status_changed_at
+    ORDER BY t.occurred_at DESC, t.id LIMIT 1000
+  `)
+    .all() as (ReconciliationRow & { previous_status: string | null; status_changed_at: string })[];
+  return rows.map((row) => ({
+    kind: 'stale',
+    statusChangedAt: row.status_changed_at,
+    transaction: presentTransaction(row),
+    related: null,
+    evidence: `${row.previous_status ?? '?'} → ${row.status ?? '?'}`,
+  }));
 }
 
 function observationRecommendation(
@@ -189,7 +205,7 @@ function observationCandidates(
 }
 
 export function listReconciliationIssues(db: DatabaseSync): ReconciliationIssue[] {
-  const issues = listObservationIssues(db);
+  const issues = [...listLifecycleIssues(db), ...listObservationIssues(db)];
   const pairs = db
     .prepare(`
     SELECT a.id AS a_id, b.id AS b_id FROM transactions a
@@ -210,6 +226,7 @@ export function listReconciliationIssues(db: DatabaseSync): ReconciliationIssue[
   const load = db.prepare(
     `SELECT t.*, ea.notes AS accepted_notes, a.currency AS account_currency, a.type AS account_type, coalesce(al.name, a.name) AS account_name FROM transactions t JOIN accounts a ON a.id = t.account_id LEFT JOIN account_labels al ON al.account_id = a.id LEFT JOIN entry_annotations ea ON ea.entry_type = 'transaction' AND ea.entry_id = t.id WHERE t.id = ?`,
   );
+  let duplicateCount = 0;
   for (const pair of pairs) {
     const a = load.get(pair['a_id'] ?? '') as ReconciliationTransaction & Record<string, unknown>;
     const b = load.get(pair['b_id'] ?? '') as ReconciliationTransaction & Record<string, unknown>;
@@ -218,7 +235,8 @@ export function listReconciliationIssues(db: DatabaseSync): ReconciliationIssue[
       b as typeof b & { raw_json: string },
     );
     const evidence = matchingEvidence(comparison);
-    if (evidence)
+    if (evidence) {
+      duplicateCount += 1;
       issues.push({
         kind: 'possible_duplicate',
         transaction: presentTransaction(a),
@@ -226,7 +244,8 @@ export function listReconciliationIssues(db: DatabaseSync): ReconciliationIssue[
         evidence,
         comparison,
       });
-    if (issues.length >= 200) break;
+    }
+    if (duplicateCount >= 200) break;
   }
   return issues.sort((a, b) => (b.comparison?.likeness ?? -1) - (a.comparison?.likeness ?? -1));
 }
@@ -254,6 +273,33 @@ export function dismissLifecycleNotification(
     WHERE transaction_id = ? AND status_changed_at = ?`)
     .run(transactionId, statusChangedAt);
   return result.changes > 0;
+}
+
+export function dismissLifecycleNotifications(
+  db: DatabaseSync,
+  events: readonly { readonly transactionId: string; readonly statusChangedAt: string }[],
+  backup: () => void,
+): boolean {
+  const current = db.prepare(`SELECT 1 FROM transaction_upstream_observations
+    WHERE transaction_id = ? AND status_changed_at = ?
+      AND status_changed_at IS NOT dismissed_status_changed_at`);
+  if (!events.every((event) => current.get(event.transactionId, event.statusChangedAt)))
+    return false;
+  backup();
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    if (!events.every((event) => current.get(event.transactionId, event.statusChangedAt))) {
+      db.exec('ROLLBACK');
+      return false;
+    }
+    for (const event of events)
+      dismissLifecycleNotification(db, event.transactionId, event.statusChangedAt);
+    db.exec('COMMIT');
+    return true;
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
 }
 
 export function dismissObservationNotification(

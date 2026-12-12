@@ -121,6 +121,18 @@ export function registerTransactionRoutes(app: Hono, ctx: WebServerContext): voi
         installmentNumber: plan?.installmentNumber ?? transaction.installment_number,
         totalInstallments: plan?.totalInstallments ?? transaction.total_installments,
         siblingCount: plan?.siblingIds.length ?? 0,
+        ...(c.req.query('include-siblings') === 'true'
+          ? {
+              siblings: (plan?.siblingIds ?? [])
+                .map((id) => getEnrichedTransaction(ctx.db, id, undefined, { locale }))
+                .filter((row) => row !== null)
+                .sort(
+                  (a, b) =>
+                    Date.parse(b.occurred_at) - Date.parse(a.occurred_at) ||
+                    a.id.localeCompare(b.id),
+                ),
+            }
+          : {}),
         firstInstallment: firstInstallment
           ? {
               id: firstInstallment.id,
