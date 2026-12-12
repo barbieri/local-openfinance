@@ -9,6 +9,7 @@ const raw = (installmentNumber: number, billId = 'bill') => ({
 describe('duplicate installment identity', () => {
   it('rejects different installments even with the same provider reference, value and timestamp', () => {
     const row = {
+      account_id: 'account',
       description: 'PHARMACY',
       occurred_at: '2025-10-20T12:00:00.000Z',
       status: 'POSTED',

@@ -622,6 +622,8 @@
   "duplicates.flags.missing_upstream": "Ausente no banco",
   "duplicates.flags.upstream_uncertain": "Consulta ao banco inconclusiva",
   "duplicates.flags.possible_duplicate": "Possível duplicata",
+  "duplicates.accountConflict": "Contas diferentes não podem ser candidatas a duplicidade.",
+  "duplicates.evidence.accepted_note_identity": "Nota salva da classificação identifica o outro lançamento bancário",
   "duplicates.evidence.shared_provider_reference": "Mesma conta, valor e referência do provedor",
   "duplicates.evidence.similar_description_lifecycle": "Mesmo valor, datas próximas, descrições semelhantes e status diferentes",
   "duplicates.evidence.similar_description": "Mesmo valor, datas próximas e descrições semelhantes",

@@ -622,6 +622,8 @@
   "duplicates.flags.missing_upstream": "Missing upstream",
   "duplicates.flags.upstream_uncertain": "Upstream check inconclusive",
   "duplicates.flags.possible_duplicate": "Possible duplicate",
+  "duplicates.accountConflict": "Different accounts cannot be duplicate candidates.",
+  "duplicates.evidence.accepted_note_identity": "Saved annotation note identifies the other bank entry",
   "duplicates.evidence.shared_provider_reference": "Same account, amount and upstream provider reference",
   "duplicates.evidence.similar_description_lifecycle": "Same amount, nearby dates, similar descriptions and different statuses",
   "duplicates.evidence.similar_description": "Same amount, nearby dates and similar descriptions",

@@ -48,7 +48,11 @@ export function DuplicateComparisonView({
             )
           : t('duplicates.dateDifference', { count: comparison.dateDifferenceDays })}
       </p>
-      {comparison.sharedProviderReference && (
+      {comparison.accountConflict && (
+        <p className="text-red-600">{t('duplicates.accountConflict')}</p>
+      )}
+      {comparison.acceptedNoteMatch && <p>{t('duplicates.evidence.accepted_note_identity')}</p>}
+      {!comparison.accountConflict && comparison.sharedProviderReference && (
         <p>{t('duplicates.evidence.shared_provider_reference')}</p>
       )}
       {comparison.counterpartyConflict && (

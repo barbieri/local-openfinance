@@ -147,6 +147,11 @@ canonical copy. Do not add locally authored skills to
 
 ## Data safety
 
+- When preserving annotations through the transaction classification API, send the
+  complete saved classification, including `categoryOverrideId` from the detail
+  response's `category_override_id`. Omitted annotation fields and category
+  overrides are cleared, not patched. Verify original and survivor values after
+  the request.
 - Never destroy user data. Before an operation that may be destructive,
   including database migrations or SQL `DELETE`, `UPDATE`, `DROP`, or `ALTER`,
   make a full timestamped copy named with the change slug, such as

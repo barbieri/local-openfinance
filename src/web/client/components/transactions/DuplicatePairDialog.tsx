@@ -102,7 +102,12 @@ export function DuplicatePairDialog({
       <p className="mb-4 text-sm text-muted-foreground">{t('duplicates.explanation')}</p>
       {(error || isLoading) && <p>{error?.message ?? t('triage.loading')}</p>}
       {data?.[0] && data[1] && (
-        <DuplicateComparisonView comparison={compareDuplicateTransactions(data[0], data[1])} />
+        <DuplicateComparisonView
+          comparison={compareDuplicateTransactions(
+            { ...data[0], accepted_notes: data[0].annotation?.notes },
+            { ...data[1], accepted_notes: data[1].annotation?.notes },
+          )}
+        />
       )}
       {data?.[0] && (
         <section

@@ -57,6 +57,69 @@ function seed(
 const syncedAt = '2026-11-27T12:00:00.000Z';
 
 describe('transaction lifecycle reconciliation', () => {
+  it('uses saved annotations of either source but never assist proposals, and retains separate decisions', () => {
+    const db = database();
+    seed(db, 'pending', { description: 'Pagamento de boleto DDA PAG TIT' });
+    seed(db, 'posted', {
+      status: 'POSTED',
+      description: 'Pagamento de boleto FIBERNET TELECOM LTDA',
+    });
+    db.prepare(`INSERT INTO annotation_assist_suggestions
+      (entry_type, entry_id, status, proposal_json, computed_at, review_status)
+      VALUES ('transaction', 'pending', 'ok', ?, '2026-12-12', 'pending')`).run(
+      JSON.stringify({ notes: 'Internet FiberNet', categoryId: 'fibernet' }),
+    );
+    expect(listReconciliationIssues(db)).toEqual([]);
+    for (const source of ['manual', 'suggested']) {
+      db.prepare(`INSERT INTO entry_annotations
+        (id, entry_type, entry_id, notes, source, created_at, updated_at)
+        VALUES ('annotation', 'transaction', 'pending', 'Internet FiberNet', ?, '2026-12-12', '2026-12-12')
+        ON CONFLICT(id) DO UPDATE SET source = excluded.source`).run(source);
+      expect(listReconciliationIssues(db)).toMatchObject([
+        {
+          kind: 'possible_duplicate',
+          evidence: 'accepted_note_identity',
+          comparison: { acceptedNoteMatch: true, sharedProviderReference: false },
+        },
+      ]);
+    }
+    recordTransactionAbsence(
+      db,
+      'account',
+      '2026-09-11',
+      '2026-09-11',
+      new Set(['posted']),
+      '2026-12-12',
+      false,
+    );
+    expect(listReconciliationIssues(db)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: 'upstream_uncertain',
+          recommendation: 'review_ambiguous',
+          candidates: [expect.objectContaining({ evidence: 'accepted_note_identity' })],
+        }),
+      ]),
+    );
+    db.prepare('UPDATE transactions SET raw_json = ? WHERE id = ?').run(
+      JSON.stringify({ creditCardMetadata: { installmentNumber: 1, totalInstallments: 2 } }),
+      'pending',
+    );
+    db.prepare('UPDATE transactions SET raw_json = ? WHERE id = ?').run(
+      JSON.stringify({ creditCardMetadata: { installmentNumber: 2, totalInstallments: 2 } }),
+      'posted',
+    );
+    expect(listReconciliationIssues(db)).toMatchObject([
+      { kind: 'upstream_uncertain', candidates: [] },
+    ]);
+    db.exec("UPDATE transactions SET raw_json = '{}'");
+    decideDuplicatePair(db, ['pending', 'posted'], null);
+    expect(listReconciliationIssues(db)).toMatchObject([
+      { kind: 'upstream_uncertain', candidates: [] },
+    ]);
+    db.close();
+  });
+
   it('refreshes a historical known pending ID, preserves deletion and cursor, and records missing only after complete non-degraded pagination', async () => {
     const db = database();
     seed(db, 'old', { deleted: true });

@@ -25,6 +25,7 @@ export type ReconciliationTransaction = {
 type ReconciliationRow = Omit<ReconciliationTransaction, 'installment'> & {
   amount_cents: number;
   raw_json: string;
+  accepted_notes: string | null;
 };
 export type ObservationCandidate = {
   transaction: ReconciliationTransaction;
@@ -62,9 +63,10 @@ export type ReconciliationIssue = (ObservationIssue | LifecycleIssue | Duplicate
 };
 
 function matchingEvidence(comparison: DuplicateComparison): string | null {
-  if (comparison.installmentConflict) return null;
+  if (comparison.accountConflict || comparison.installmentConflict) return null;
   if (comparison.sharedProviderReference) return 'shared_provider_reference';
   if (comparison.counterpartyConflict) return null;
+  if (comparison.acceptedNoteMatch) return 'accepted_note_identity';
   if (comparison.counterpartyMatch && comparison.descriptionLikeness >= 0.4)
     return 'shared_counterparty';
   if (comparison.descriptionLikeness >= 0.8)
@@ -76,8 +78,8 @@ function listObservationIssues(db: DatabaseSync): ReconciliationIssue[] {
   const issues: ReconciliationIssue[] = [];
   const observed = db
     .prepare(`
-    SELECT t.*, a.currency AS account_currency, a.type AS account_type, coalesce(al.name, a.name) AS account_name, o.last_seen_at, o.last_checked_at, o.outcome, o.previous_status, o.status_changed_at, o.dismissed_status_changed_at, o.observation_revision, o.dismissed_observation_revision
-    FROM transaction_upstream_observations o JOIN transactions t ON t.id = o.transaction_id JOIN accounts a ON a.id = t.account_id LEFT JOIN account_labels al ON al.account_id = a.id
+    SELECT t.*, ea.notes AS accepted_notes, a.currency AS account_currency, a.type AS account_type, coalesce(al.name, a.name) AS account_name, o.last_seen_at, o.last_checked_at, o.outcome, o.previous_status, o.status_changed_at, o.dismissed_status_changed_at, o.observation_revision, o.dismissed_observation_revision
+    FROM transaction_upstream_observations o JOIN transactions t ON t.id = o.transaction_id JOIN accounts a ON a.id = t.account_id LEFT JOIN account_labels al ON al.account_id = a.id LEFT JOIN entry_annotations ea ON ea.entry_type = 'transaction' AND ea.entry_id = t.id
     WHERE t.account_id NOT IN (SELECT account_id FROM account_group_members WHERE is_canonical = 0)
     AND NOT ${confirmedDuplicateSql('excluded')}
     AND ((o.outcome <> 'present' AND o.observation_revision IS NOT o.dismissed_observation_revision) OR (o.status_changed_at IS NOT NULL AND o.status_changed_at IS NOT o.dismissed_status_changed_at))
@@ -135,10 +137,10 @@ function observationCandidates(
   if (row.deleted_at) return { candidates: [], candidateSearchLimited: false };
   const candidates = db
     .prepare(`
-    SELECT t.*, a.currency AS account_currency, a.type AS account_type,
+    SELECT t.*, ea.notes AS accepted_notes, a.currency AS account_currency, a.type AS account_type,
       coalesce(al.name, a.name) AS account_name
     FROM transactions t JOIN accounts a ON a.id = t.account_id
-    LEFT JOIN account_labels al ON al.account_id = a.id
+    LEFT JOIN account_labels al ON al.account_id = a.id LEFT JOIN entry_annotations ea ON ea.entry_type = 'transaction' AND ea.entry_id = t.id
     WHERE t.id <> ? AND t.account_id = ? AND t.currency = ?
       AND t.amount_cents = ? AND t.amount_in_account_currency_cents = ?
       AND t.deleted_at IS NULL
@@ -206,7 +208,7 @@ export function listReconciliationIssues(db: DatabaseSync): ReconciliationIssue[
   `)
     .all();
   const load = db.prepare(
-    'SELECT t.*, a.currency AS account_currency, a.type AS account_type, coalesce(al.name, a.name) AS account_name FROM transactions t JOIN accounts a ON a.id = t.account_id LEFT JOIN account_labels al ON al.account_id = a.id WHERE t.id = ?',
+    `SELECT t.*, ea.notes AS accepted_notes, a.currency AS account_currency, a.type AS account_type, coalesce(al.name, a.name) AS account_name FROM transactions t JOIN accounts a ON a.id = t.account_id LEFT JOIN account_labels al ON al.account_id = a.id LEFT JOIN entry_annotations ea ON ea.entry_type = 'transaction' AND ea.entry_id = t.id WHERE t.id = ?`,
   );
   for (const pair of pairs) {
     const a = load.get(pair['a_id'] ?? '') as ReconciliationTransaction & Record<string, unknown>;

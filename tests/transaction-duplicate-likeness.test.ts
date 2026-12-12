@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { compareDuplicateTransactions } from '../src/db/transaction-duplicate-likeness.js';
 
 const transaction = {
+  account_id: 'account',
   amount_in_account_currency_cents: -25000,
   description: 'PAGAMENTO DEBITO EM CONTA',
   occurred_at: '2026-09-11T03:00:00Z',
@@ -10,6 +11,73 @@ const transaction = {
 };
 
 describe('duplicate likeness evidence', () => {
+  it('matches saved notes to raw merchant identity without rewarding generic or shared notes', () => {
+    const pending = {
+      ...transaction,
+      description: 'Pagamento de boleto DDA PAG TIT',
+      accepted_notes: 'Internet FiberNet',
+      status: 'PENDING',
+    };
+    const posted = { ...transaction, description: 'Pagamento de boleto FIBERNET TELECOM LTDA' };
+    expect(compareDuplicateTransactions(pending, posted)).toMatchObject({
+      acceptedNoteMatch: true,
+    });
+    expect(compareDuplicateTransactions(posted, pending).acceptedNoteMatch).toBe(true);
+    for (const note of [
+      'Internet',
+      'Boleto',
+      'Casa',
+      'mensalidade escola',
+      'Alimentação',
+      'Transferência',
+      'Pagamento fornecedor',
+      'Assinatura',
+    ]) {
+      expect(
+        compareDuplicateTransactions({ ...pending, accepted_notes: note }, posted)
+          .acceptedNoteMatch,
+      ).toBe(false);
+    }
+    for (const text of [
+      'TRANSFERENCIA PIX',
+      'Pagamento fornecedor',
+      'Assinatura mensal',
+      'Mensalidade dezembro',
+      'Pagamento referente novembro',
+    ]) {
+      expect(
+        compareDuplicateTransactions(
+          { ...pending, accepted_notes: text },
+          { ...posted, description: text },
+        ).acceptedNoteMatch,
+      ).toBe(false);
+    }
+    expect(
+      compareDuplicateTransactions(pending, { ...pending, status: 'POSTED' }).acceptedNoteMatch,
+    ).toBe(false);
+    expect(compareDuplicateTransactions(pending, { ...posted, account_id: 'other' })).toMatchObject(
+      {
+        accountConflict: true,
+        acceptedNoteMatch: false,
+        likeness: 0,
+      },
+    );
+    expect(
+      compareDuplicateTransactions(pending, {
+        ...posted,
+        description: 'Other',
+        raw_json: '{"merchant":{"businessName":"FIBERNET TELECOM LTDA"}}',
+      }).acceptedNoteMatch,
+    ).toBe(true);
+    expect(
+      compareDuplicateTransactions(pending, {
+        ...posted,
+        description: 'Other',
+        raw_json: '{"paymentData":{"receiver":{"name":"FIBERNET TELECOM LTDA"}}}',
+      }).acceptedNoteMatch,
+    ).toBe(true);
+  });
+
   it('recognizes the Sicoob shared-provider pattern with different IDs without requiring equal descriptions', () => {
     const a = {
       ...transaction,

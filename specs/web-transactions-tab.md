@@ -460,3 +460,16 @@ List rows, counts, summaries, charts, scoped actions and exports share this SQL
 filter. Under default Hide deleted, All duplicate-related entries and Excluded
 entries also reveal excluded members, without revealing unrelated deletions.
 Explicit Show all and Deleted only keep their ordinary intersection semantics.
+
+### Accepted annotation evidence
+
+Reconciliation may compare saved `entry_annotations.notes` against the other
+entry's bank description, merchant or receiver name. Saved annotations qualify
+regardless of `source`, including applied suggestions. Unaccepted assist
+suggestions, categories, labels and shared note text are not identity evidence.
+Generic payment and service terms do not qualify. Distinctive exact name tokens
+produce `accepted_note_identity` review evidence, not automatic reconciliation.
+The score uses the stronger of bank-description and accepted-note evidence,
+without double counting them. Different accounts are a hard comparison veto.
+Installment and counterparty conflicts and saved separate decisions still veto
+candidates. Notes do not extend the nearby-date search window.

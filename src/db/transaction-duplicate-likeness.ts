@@ -7,6 +7,8 @@ import { transactionAccountingAmount } from './transaction-foreign-amount.js';
 export type DuplicateParty = { name: string | null; document: string | null };
 export type DuplicateComparison = {
   likeness: number;
+  accountConflict: boolean;
+  acceptedNoteMatch: boolean;
   installmentConflict: boolean;
   matchingPurchaseInstallment: boolean;
   descriptionLikeness: number;
@@ -24,6 +26,9 @@ export type DuplicateComparison = {
   second: { payer: DuplicateParty; receiver: DuplicateParty };
 };
 export type DuplicateComparable = {
+  account_id: string;
+  accepted_notes?: string | null;
+  merchant_name?: string | null;
   description: string | null;
   occurred_at: string;
   status: string | null;
@@ -64,6 +69,7 @@ export function compareDuplicateTransactions(
   b: DuplicateComparable,
   timeZone = 'America/Sao_Paulo',
 ): DuplicateComparison {
+  const accountConflict = a.account_id !== b.account_id;
   const rawA = parseDuplicateRaw(a.raw_json);
   const rawB = parseDuplicateRaw(b.raw_json);
   const installments = compareDuplicateInstallments(rawA, rawB, a.description, b.description);
@@ -76,6 +82,10 @@ export function compareDuplicateTransactions(
   const nameA = normalizeDescription(a.description);
   const nameB = normalizeDescription(b.description);
   const descriptionLikeness = descriptionSimilarity(nameA, nameB);
+  const acceptedNoteMatch =
+    !accountConflict &&
+    (noteIdentifiesTransaction(a.accepted_notes, b, rawB, second.receiver.name) ||
+      noteIdentifiesTransaction(b.accepted_notes, a, rawA, first.receiver.name));
   const dateDifferenceDays =
     Math.abs(
       Date.parse(toLocalDateKey(a.occurred_at, timeZone)) -
@@ -99,19 +109,23 @@ export function compareDuplicateTransactions(
   const cardPayment =
     rawA['operationType'] === 'PAGAMENTO_FATURA' && rawB['operationType'] === 'PAGAMENTO_FATURA';
   const supporting =
-    descriptionLikeness * 40 +
+    Math.max(descriptionLikeness, Number(acceptedNoteMatch)) * 40 +
     Math.max(0, 15 - dateDifferenceDays * 5) +
     Number(counterpartyMatch) * 20 +
     Number(lifecycle) * 15 +
     Number(cardPayment) * 10;
-  const likeness = duplicateLikeness(
-    installments.conflict,
-    counterpartyConflict,
-    matchingPurchaseInstallment || sharedProviderReference,
-    supporting,
-  );
+  const likeness = accountConflict
+    ? 0
+    : duplicateLikeness(
+        installments.conflict,
+        counterpartyConflict,
+        matchingPurchaseInstallment || sharedProviderReference,
+        supporting,
+      );
   return {
     likeness,
+    accountConflict,
+    acceptedNoteMatch,
     installmentConflict: installments.conflict,
     matchingPurchaseInstallment,
     descriptionLikeness,
@@ -164,4 +178,43 @@ function counterpartyDocument(
   if (accountingAmount > 0) return parties.payer.document;
   if (accountingAmount < 0) return parties.receiver.document;
   return null;
+}
+
+const GENERIC_IDENTITY_WORDS = new Set(
+  'pagamento boleto dda pag tit debito automatico recebido compra conta internet telecom ltda limitada servicos servico mensalidade mensal recorrente casa escola lanche material educacao alimentacao transporte saude lazer outros outro restaurante supermercado transferencia transferencias transfer pix ted doc fornecedor fornecedores assinatura assinaturas subscription transfer payment purchase compras despesas despesa receita receitas recebimento recebimentos pagamento pagamentos fatura faturas cartao credito debitos banco investimento investimentos aplicacao aplicacoes resgate rendimento rendimentos manutencao seguro seguros utilidades internet telefone telefonia telecomunicacoes energia eletrica agua esgoto aluguel condominio combustivel instituto educacional financeiro financeira automaticos janeiro fevereiro marco abril maio junho julho agosto setembro outubro novembro dezembro january february march april may june july august september october november december segunda terca quarta quinta sexta sabado domingo monday tuesday wednesday thursday friday saturday sunday mensalidades referente referencias referencia vencimento vencimentos competencia parcela parcelas parcelamento periodo contrato contratos anual aniversario semana semanal diario diaria mensal bimestral trimestral semestral anualidade pagamento confirmado previsto saldo total valor valores local pessoal familia moradia'.split(
+    ' ',
+  ),
+);
+
+function identityTokens(value: string | null | undefined): string[] {
+  return (value ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/gu, '')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/u)
+    .filter(
+      (token) => token.length >= 4 && /[a-z]/u.test(token) && !GENERIC_IDENTITY_WORDS.has(token),
+    );
+}
+
+function noteIdentifiesTransaction(
+  note: string | null | undefined,
+  row: DuplicateComparable,
+  raw: Record<string, unknown>,
+  receiverName: string | null,
+): boolean {
+  const tokens = new Set(identityTokens(note));
+  if (tokens.size === 0) return false;
+  const merchant = readRecord(raw['merchant']) ?? {};
+  return [
+    row.description,
+    row.merchant_name,
+    receiverName,
+    readFieldString(raw, 'descriptionRaw'),
+    readFieldString(merchant, 'businessName'),
+    readFieldString(merchant, 'name'),
+  ].some((identity) => {
+    const matched = identityTokens(identity).filter((token) => tokens.has(token));
+    return matched.some((token) => token.length >= 6) || new Set(matched).size >= 2;
+  });
 }
