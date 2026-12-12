@@ -8,6 +8,7 @@ export type DuplicateParty = { name: string | null; document: string | null };
 export type DuplicateComparison = {
   likeness: number;
   installmentConflict: boolean;
+  matchingPurchaseInstallment: boolean;
   descriptionLikeness: number;
   dateDifferenceDays: number;
   timeDifferenceSeconds: number;
@@ -66,6 +67,7 @@ export function compareDuplicateTransactions(
   const rawA = parseDuplicateRaw(a.raw_json);
   const rawB = parseDuplicateRaw(b.raw_json);
   const installments = compareDuplicateInstallments(rawA, rawB, a.description, b.description);
+  const { matchingPurchaseInstallment } = installments;
   const first = { payer: party(rawA, 'payer'), receiver: party(rawA, 'receiver') };
   const second = { payer: party(rawB, 'payer'), receiver: party(rawB, 'receiver') };
   const providerA = readFieldString(rawA, 'providerId');
@@ -102,16 +104,16 @@ export function compareDuplicateTransactions(
     Number(counterpartyMatch) * 20 +
     Number(lifecycle) * 15 +
     Number(cardPayment) * 10;
-  const likeness = installments.conflict
-    ? 0
-    : counterpartyConflict
-      ? Math.min(0.49, supporting / 100)
-      : sharedProviderReference
-        ? 0.99
-        : Math.min(0.95, supporting / 100);
+  const likeness = duplicateLikeness(
+    installments.conflict,
+    counterpartyConflict,
+    matchingPurchaseInstallment || sharedProviderReference,
+    supporting,
+  );
   return {
     likeness,
     installmentConflict: installments.conflict,
+    matchingPurchaseInstallment,
     descriptionLikeness,
     dateDifferenceDays,
     timeDifferenceSeconds: Math.abs(Date.parse(a.occurred_at) - Date.parse(b.occurred_at)) / 1000,
@@ -126,6 +128,17 @@ export function compareDuplicateTransactions(
     first,
     second,
   };
+}
+
+function duplicateLikeness(
+  installmentConflict: boolean,
+  counterpartyConflict: boolean,
+  strongIdentity: boolean,
+  supporting: number,
+): number {
+  if (installmentConflict) return 0;
+  if (counterpartyConflict) return Math.min(0.49, supporting / 100);
+  return strongIdentity ? 0.99 : Math.min(0.95, supporting / 100);
 }
 
 function descriptionSimilarity(a: string, b: string): number {

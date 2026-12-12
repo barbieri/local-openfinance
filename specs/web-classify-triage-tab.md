@@ -177,7 +177,7 @@ classification suggestions. It exposes refreshed lifecycle status, missing
 upstream, inconclusive upstream checks, and possible duplicate pairs. A degraded
 provider response is not proof of deletion or supersession.
 
-Candidates require the same visible account, signed account-currency amount,
+Ordinary nearby candidates require the same visible account, signed account-currency amount,
 source currency, and timestamps within three days. Supporting evidence includes
 description likeness, compatible receiver documents, card-payment metadata, or
 a shared nonempty provider reference. Shared provider references are scoped to
@@ -186,7 +186,8 @@ fixture. Counterparty identity is direction-aware: receiver on outgoing flows an
 on incoming flows. Account-holder identity alone adds no points.
 
 Different credit-card installment numbers, totals, card identities, or bill IDs
-are hard conflicts when installment evidence is present. Such pairs are excluded
+are hard conflicts whenever both identities are known. Known purchase timestamps
+also conflict even without installment numbers. Such pairs are excluded
 before scoring, even if the provider reference matches. Parse bank metadata first
 and numbered description suffixes as fallback. The review cards explicitly show
 installment number and total when available. Same-installment copies remain
@@ -206,6 +207,42 @@ at startup and sync, keeping `POSTED`, under the strict matching and backup rule
 in `sync-openfinance.md`. They no longer need manual triage. Their ordinary pair
 relationship remains visible from transaction details and can be undone. Existing
 separate decisions are never overridden.
+
+### Actionable upstream observations
+
+Missing and inconclusive observation cards show the literal account name, stored
+status, occurrence timestamp, source and account currencies, accounting amount,
+installment/card identity and original purchase timestamp. They include last
+recorded bank presence and last recorded check, with an explicit unknown state.
+These are stored sync observations, not a fresh bank lookup from the web request.
+
+Each observation includes candidates scoped to its exact account, source amount,
+account-currency amount and source currency. Ordinary supporting evidence still
+requires timestamps within three elapsed days and uses the existing comparison.
+A PENDING/POSTED pair can cross booking dates only when both have complete,
+identical card, installment number/total and valid original purchase
+UTC ISO timestamp strings. Timestamp validation rejects permissive date parsing and
+calendar overflow. Reconciliation parses installment numbers as positive safe
+integers, including digit-only strings. It rejects fractional values and numeric
+prefixes instead of truncating them or falling back to description suffixes. Known bill or purchase timestamp conflicts reject the pair.
+There is no date-window relaxation for matching descriptions or provider references.
+Separate decisions, confirmed excluded duplicates and manually excluded candidates
+are not proposed. A manually excluded observed entry has no candidates.
+
+One exact purchase/installment candidate is a possible replacement to review.
+Multiple candidates or ordinary nearby similarities are ambiguous. No candidates
+means keep and monitor, not proof the entry is absent or valid. Each candidate opens
+the existing pair-review dialog, preserving explicit survivor choices, relationship
+constraints and annotations. Transaction links open details in another tab.
+
+Keep and monitor acknowledges only the current observation revision through the
+existing dismissal endpoint. Its explanation states that accounting and annotations
+are unchanged and an outcome transition resurfaces the notice. Candidate discovery
+never excludes entries or expands automatic lifecycle reconciliation. Observation
+selection is bounded to 200 entries ordered by check time and transaction ID.
+Candidate SQL narrows historical rows by card/purchase identity before comparison,
+checks at most 200 rows per observation and shows at most five candidates. A
+truncated search is explicitly ambiguous, even if only one displayed match survives.
 
 ### Existing duplicate decisions
 

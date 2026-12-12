@@ -646,5 +646,17 @@
   "filters.duplicates.all": "All duplicate-related entries",
   "filters.duplicates.kept": "Kept entries",
   "filters.duplicates.excluded": "Excluded entries",
-  "duplicates.dismiss": "Dismiss"
+  "duplicates.dismiss": "Dismiss",
+  "duplicates.observation.lastSeen": "Last recorded presence at bank:",
+  "duplicates.observation.lastChecked": "Last recorded check:",
+  "duplicates.observation.notRecorded": "Not recorded",
+  "duplicates.observation.installment": "Installment {{number}}/{{total}} · Card {{card}}",
+  "duplicates.observation.purchase": "Original purchase:",
+  "duplicates.observation.monitor": "Keep and monitor. Insufficient replacement evidence.",
+  "duplicates.observation.review_replacement": "Possible replacement with matching purchase and installment identity. Review the pair.",
+  "duplicates.observation.review_ambiguous": "Candidates to investigate. Similarity does not prove duplication.",
+  "duplicates.observation.safety": "An inconclusive check does not prove absence. Reviewing changes no amounts. Keep and monitor only archives this notification; transactions and annotations remain intact. A changed observation will notify again.",
+  "duplicates.observation.monitorAction": "Keep and monitor",
+  "duplicates.evidence.matching_purchase_installment": "Same account, currencies, amounts, card, purchase and installment. Booking dates may differ.",
+  "duplicates.observation.searchLimited": "Limited search. Up to 5 candidates shown after checking up to 200 records. Open transactions to investigate others; no unique replacement is established."
 }

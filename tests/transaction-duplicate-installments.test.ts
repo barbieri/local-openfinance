@@ -28,22 +28,26 @@ describe('duplicate installment identity', () => {
     expect(compareDuplicateInstallments({}, {}, 'PHARMACY01/02', 'PHARMACY02/02')).toEqual({
       conflict: true,
       automaticEligible: false,
+      matchingPurchaseInstallment: false,
     });
   });
   it('requires complete matching installment and card identity before automatic resolution', () => {
     expect(compareDuplicateInstallments({}, raw(1), 'PHARMACY', 'PHARMACY')).toEqual({
       conflict: false,
       automaticEligible: false,
+      matchingPurchaseInstallment: false,
     });
     expect(compareDuplicateInstallments(raw(1), raw(1), 'PHARMACY', 'PHARMACY')).toEqual({
       conflict: false,
       automaticEligible: true,
+      matchingPurchaseInstallment: false,
     });
     expect(
       compareDuplicateInstallments(raw(1), raw(1, 'different'), 'PHARMACY', 'PHARMACY'),
     ).toEqual({
       conflict: true,
       automaticEligible: false,
+      matchingPurchaseInstallment: false,
     });
     expect(
       compareDuplicateInstallments(
@@ -52,6 +56,6 @@ describe('duplicate installment identity', () => {
         'PHARMACY',
         'PHARMACY',
       ),
-    ).toEqual({ conflict: true, automaticEligible: false });
+    ).toEqual({ conflict: true, automaticEligible: false, matchingPurchaseInstallment: false });
   });
 });

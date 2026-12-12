@@ -1,15 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { transactionAccountingAmount } from '../../../../db/transaction-foreign-amount.js';
 import type { ReconciliationIssue } from '../../../../db/transaction-reconciliation.js';
 import { apiJson } from '../../lib/api.js';
-import { transactionPermalinkUrl } from '../../lib/app-hash.js';
 import { Confidence } from '../format/Confidence.js';
 import { FormattedDateTime } from '../format/dates.js';
-import { FormattedCurrency } from '../format/FormattedCurrency.js';
 import { DuplicateComparisonView } from './DuplicateComparisonView.js';
 import { DuplicatePairDialog } from './DuplicatePairDialog.js';
+import { ReconciliationTransactionView } from './ReconciliationTransactionView.js';
 
 export function ReconciliationQueue() {
   const { t } = useTranslation();
@@ -53,31 +51,60 @@ export function ReconciliationQueue() {
               {t(`duplicates.evidence.${issue.evidence}`, { defaultValue: issue.evidence })}
             </p>
             {[issue.transaction, ...(issue.related ? [issue.related] : [])].map((row) => (
-              <p key={row.id} className="text-sm">
-                <a className="underline" href={transactionPermalinkUrl(row.id)}>
-                  {row.description ?? row.id}
-                </a>{' '}
-                · <FormattedDateTime value={row.occurred_at} includeSeconds /> ·{' '}
-                <FormattedCurrency
-                  amountCents={transactionAccountingAmount(
-                    row.amount_in_account_currency_cents,
-                    row.account_type,
-                  )}
-                  currency={row.account_currency}
-                />{' '}
-                · {row.status}
-                {row.deleted_at ? ` · ${t('softDelete.deletedBanner')}` : ''}
-              </p>
+              <ReconciliationTransactionView key={row.id} row={row} />
             ))}
+            {'observation' in issue && (
+              <div className="space-y-2 text-sm">
+                <p>
+                  {t('duplicates.observation.lastSeen')}{' '}
+                  {issue.observation.lastSeenAt ? (
+                    <FormattedDateTime value={issue.observation.lastSeenAt} includeSeconds />
+                  ) : (
+                    t('duplicates.observation.notRecorded')
+                  )}
+                </p>
+                <p>
+                  {t('duplicates.observation.lastChecked')}{' '}
+                  {issue.observation.lastCheckedAt ? (
+                    <FormattedDateTime value={issue.observation.lastCheckedAt} includeSeconds />
+                  ) : (
+                    t('duplicates.observation.notRecorded')
+                  )}
+                </p>
+                <p className="font-medium">{t(`duplicates.observation.${issue.recommendation}`)}</p>
+                <p className="text-xs text-muted-foreground">
+                  {t('duplicates.observation.safety')}
+                </p>
+                {issue.candidateSearchLimited && <p>{t('duplicates.observation.searchLimited')}</p>}
+                {issue.candidates.map((candidate) => (
+                  <div key={candidate.transaction.id} className="rounded border border-border p-2">
+                    <p>{t(`duplicates.evidence.${candidate.evidence}`)}</p>
+                    <ReconciliationTransactionView row={candidate.transaction} />
+                    <DuplicateComparisonView comparison={candidate.comparison} />
+                    <button
+                      type="button"
+                      className="rounded border border-border px-2 py-1"
+                      onClick={() => setPair([issue.transaction.id, candidate.transaction.id])}
+                    >
+                      {t('duplicates.reviewPair')}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
             {issue.comparison && <DuplicateComparisonView comparison={issue.comparison} />}
-            {(issue.statusChangedAt || issue.observationRevision !== undefined) && (
+            {issue.kind !== 'possible_duplicate' && (
               <button
                 type="button"
                 className="mt-2 rounded border border-border px-2 py-1 text-sm"
                 disabled={dismiss.isPending}
                 onClick={() => dismiss.mutate(issue)}
               >
-                {t('duplicates.dismiss')}
+                {t(
+                  'observation' in issue
+                    ? 'duplicates.observation.monitorAction'
+                    : 'duplicates.dismiss',
+                )}
               </button>
             )}
             {issue.related && (

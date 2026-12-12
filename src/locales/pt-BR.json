@@ -646,5 +646,17 @@
   "filters.duplicates.all": "Todos os lançamentos relacionados a duplicatas",
   "filters.duplicates.kept": "Lançamentos mantidos",
   "filters.duplicates.excluded": "Lançamentos excluídos",
-  "duplicates.dismiss": "Dispensar"
+  "duplicates.dismiss": "Dispensar",
+  "duplicates.observation.lastSeen": "Última presença registrada no banco:",
+  "duplicates.observation.lastChecked": "Última consulta registrada:",
+  "duplicates.observation.notRecorded": "Não registrada",
+  "duplicates.observation.installment": "Parcela {{number}}/{{total}} · Cartão {{card}}",
+  "duplicates.observation.purchase": "Compra original:",
+  "duplicates.observation.monitor": "Manter e acompanhar. Sem evidência suficiente de substituição.",
+  "duplicates.observation.review_replacement": "Possível substituição com identidade de compra e parcela coincidente. Revise o par.",
+  "duplicates.observation.review_ambiguous": "Candidatos para investigar. Semelhança não comprova duplicidade.",
+  "duplicates.observation.safety": "A consulta inconclusiva não comprova ausência. Revisar não altera valores. Manter e acompanhar só arquiva este aviso; os lançamentos e as anotações permanecem intactos. Uma mudança na observação volta a avisar.",
+  "duplicates.observation.monitorAction": "Manter e acompanhar",
+  "duplicates.evidence.matching_purchase_installment": "Mesma conta, moedas, valores, cartão, compra e parcela. Datas de lançamento podem diferir.",
+  "duplicates.observation.searchLimited": "Busca limitada. Até 5 candidatos exibidos após analisar até 200 registros. Abra os lançamentos para investigar outros; não há substituição única confirmada."
 }

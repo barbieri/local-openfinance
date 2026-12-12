@@ -423,3 +423,196 @@ describe('observation acknowledgement', () => {
     db.close();
   });
 });
+
+describe('actionable upstream observations', () => {
+  const metadata = (changes: Record<string, unknown> = {}) =>
+    JSON.stringify({
+      creditCardMetadata: {
+        installmentNumber: 2,
+        totalInstallments: 6,
+        cardNumber: '1234',
+        purchaseDate: '2026-05-12T14:32:00.000Z',
+        ...changes,
+      },
+    });
+  function observed(db: DatabaseSync, id: string) {
+    const seen = new Set(
+      db
+        .prepare('SELECT id FROM transactions WHERE id <> ?')
+        .all(id)
+        .map((row) => String(row['id'])),
+    );
+    recordTransactionAbsence(
+      db,
+      'account',
+      '2026-01-01',
+      '2026-12-31',
+      seen,
+      '2026-12-12T12:00:00.000Z',
+      false,
+    );
+  }
+  it('exposes a review-only replacement 37 days away, context and no financial writes', () => {
+    const db = database();
+    seed(db, 'pending', { raw: metadata(), description: 'Purchase 02/06' });
+    seed(db, 'posted', {
+      raw: metadata(),
+      date: '2026-10-18T03:00:00.000Z',
+      status: 'POSTED',
+      description: 'Purchase 02/06',
+    });
+    observed(db, 'pending');
+    const before = db.prepare('SELECT * FROM transactions ORDER BY id').all();
+    const issue = listReconciliationIssues(db).find((i) => i.kind === 'upstream_uncertain');
+    expect(issue).toMatchObject({
+      recommendation: 'review_replacement',
+      observation: { lastCheckedAt: '2026-12-12T12:00:00.000Z' },
+      transaction: { account_name: 'Card', installment: { number: 2, total: 6, card: '1234' } },
+      candidates: [
+        {
+          transaction: { id: 'posted' },
+          evidence: 'matching_purchase_installment',
+          comparison: { dateDifferenceDays: 37 },
+        },
+      ],
+    });
+    expect(db.prepare('SELECT * FROM transactions ORDER BY id').all()).toEqual(before);
+    expect(db.prepare('SELECT * FROM transaction_duplicate_pairs').all()).toEqual([]);
+    db.close();
+  });
+  it.each([
+    { purchaseDate: '2026-05-13T14:32:00.000Z' },
+    { purchaseDate: null },
+    { purchaseDate: '1' },
+    { purchaseDate: '2026-02-30T14:32:00.000Z' },
+    { cardNumber: '5678' },
+    { installmentNumber: 3 },
+    { totalInstallments: 12 },
+  ])(
+    'keeps distant incomplete or conflicting installment evidence for monitoring: %j',
+    (changes) => {
+      const db = database();
+      seed(db, 'pending', { raw: metadata() });
+      seed(db, 'posted', {
+        raw: metadata(changes),
+        date: '2026-10-18T03:00:00.000Z',
+        status: 'POSTED',
+      });
+      observed(db, 'pending');
+      expect(
+        listReconciliationIssues(db).find((i) => i.kind === 'upstream_uncertain'),
+      ).toMatchObject({ recommendation: 'monitor', candidates: [] });
+      db.close();
+    },
+  );
+  it.each(['1', '2026-02-30T14:32:00.000Z', 'not-a-date'])(
+    'rejects identical malformed purchase timestamps: %s',
+    (purchaseDate) => {
+      const db = database();
+      seed(db, 'pending', { raw: metadata({ purchaseDate }) });
+      seed(db, 'posted', {
+        raw: metadata({ purchaseDate }),
+        date: '2026-10-18T03:00:00.000Z',
+        status: 'POSTED',
+      });
+      observed(db, 'pending');
+      expect(
+        listReconciliationIssues(db).find((i) => i.kind === 'upstream_uncertain'),
+      ).toMatchObject({ recommendation: 'monitor', candidates: [] });
+      db.close();
+    },
+  );
+  it.each([
+    { installmentNumber: '2junk' },
+    { totalInstallments: 6.9 },
+    { installmentNumber: 2.5 },
+    { totalInstallments: '6e0' },
+  ])('does not grant cross-date matching for malformed installment identity: %j', (changes) => {
+    const db = database();
+    seed(db, 'pending', { raw: metadata(changes), description: 'Purchase 02/06' });
+    seed(db, 'posted', {
+      raw: metadata(),
+      date: '2026-10-18T03:00:00.000Z',
+      status: 'POSTED',
+      description: 'Purchase 02/06',
+    });
+    observed(db, 'pending');
+    expect(listReconciliationIssues(db).find((i) => i.kind === 'upstream_uncertain')).toMatchObject(
+      { recommendation: 'monitor', candidates: [] },
+    );
+    db.close();
+  });
+  it('rejects conflicting purchase identity even without installment numbers on nearby identical descriptions', () => {
+    const db = database();
+    const noInstallment = { installmentNumber: null, totalInstallments: null };
+    seed(db, 'pending', { description: 'TILE STORE', raw: metadata(noInstallment) });
+    seed(db, 'posted', {
+      description: 'TILE STORE',
+      raw: metadata({ ...noInstallment, purchaseDate: '2026-05-13T14:32:00.000Z' }),
+      status: 'POSTED',
+    });
+    observed(db, 'pending');
+    expect(listReconciliationIssues(db).find((i) => i.kind === 'upstream_uncertain')).toMatchObject(
+      { recommendation: 'monitor', candidates: [] },
+    );
+    expect(listReconciliationIssues(db).filter((i) => i.kind === 'possible_duplicate')).toEqual([]);
+    db.close();
+  });
+  it('bounds repeated-amount candidates without presenting a unique replacement', () => {
+    const db = database();
+    seed(db, 'pending', { raw: metadata() });
+    for (let n = 0; n < 205; n++)
+      seed(db, `posted-${n}`, {
+        raw: metadata(),
+        date: '2026-10-18T03:00:00.000Z',
+        status: 'POSTED',
+      });
+    observed(db, 'pending');
+    const issue = listReconciliationIssues(db).find((i) => i.kind === 'upstream_uncertain');
+    expect(issue).toMatchObject({
+      recommendation: 'review_ambiguous',
+      candidateSearchLimited: true,
+    });
+    expect(issue && 'candidates' in issue && issue.candidates).toHaveLength(5);
+    db.close();
+  });
+  it('does not promote repeated descriptions at distant booking dates', () => {
+    const db = database();
+    for (const description of ['TOLL TAG', 'RENDIMENTO', 'TILE STORE']) {
+      seed(db, description, { description });
+      seed(db, `${description}-posted`, {
+        description,
+        date: '2026-10-18T03:00:00.000Z',
+        status: 'POSTED',
+      });
+      observed(db, description);
+    }
+    expect(
+      listReconciliationIssues(db)
+        .filter((i) => i.kind === 'upstream_uncertain')
+        .every((i) => 'candidates' in i && i.candidates.length === 0),
+    ).toBe(true);
+    db.close();
+  });
+  it('keeps multiple exact matches ambiguous and honors separate and manual exclusions', () => {
+    const db = database();
+    seed(db, 'pending', { raw: metadata() });
+    for (const id of ['posted-a', 'posted-b'])
+      seed(db, id, { raw: metadata(), date: '2026-10-18T03:00:00.000Z', status: 'POSTED' });
+    observed(db, 'pending');
+    expect(listReconciliationIssues(db).find((i) => i.kind === 'upstream_uncertain')).toMatchObject(
+      {
+        recommendation: 'review_ambiguous',
+        candidates: [{ transaction: { id: 'posted-a' } }, { transaction: { id: 'posted-b' } }],
+      },
+    );
+    decideDuplicatePair(db, ['pending', 'posted-a'], null);
+    db.prepare(
+      "UPDATE transactions SET deleted_at = '2026-12-12', delete_reason = 'manual' WHERE id = 'posted-b'",
+    ).run();
+    expect(listReconciliationIssues(db).find((i) => i.kind === 'upstream_uncertain')).toMatchObject(
+      { recommendation: 'monitor', candidates: [] },
+    );
+    db.close();
+  });
+});
