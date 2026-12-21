@@ -1,0 +1,16 @@
+.label-badge {
+  color: var(--label-color);
+  background-color: var(--label-tint);
+}
+
+:root:is(.dark, [data-theme="dark"]) .label-badge {
+  color: var(--label-contrast);
+  background-color: var(--label-color);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not(.light):not([data-theme="light"]) .label-badge {
+    color: var(--label-contrast);
+    background-color: var(--label-color);
+  }
+}

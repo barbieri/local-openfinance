@@ -71,7 +71,7 @@ The web UI is for personal localhost use only.
   idempotent logout route requires the header for every caller. An invalid
   `Authorization` header fails with 401 on protected routes even if the request
   also has a valid cookie.
-- The header menu after Sync contains language selection and log out.
+- The header menu after Sync contains language selection, theme selection, and log out.
 - The language defaults to the browser locale and an override is stored in
   `sessionStorage` for the current browser session.
 - Log out calls the server, revokes the persisted session, expires the cookie,
@@ -289,7 +289,11 @@ Mockups live in `docs/web-mockups/index.html`.
 
 ## Native UI preferences and dialogs
 
-The banking shell follows the system color scheme. Root `.light` or
+The banking shell defaults to the system color scheme. The header menu offers
+System, Light, and Dark themes on desktop and mobile. An explicit choice is
+saved in `localStorage` under `local-openfinance.ui-theme` and restored before
+the app renders. System removes the override and follows OS changes. If browser
+storage is unavailable, switching still works for the current page. Root `.light` or
 `data-theme="light"` forces light; `.dark` or `data-theme="dark"` forces dark.
 Dark wins conflicting explicit overrides, as it does in report styles.
 Report palette tokens remain independently scoped to `.gustavo-report`.

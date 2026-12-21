@@ -5,6 +5,7 @@ import { lookupTransferGroup } from '../src/state/entry-attributes.js';
 import {
   confirmTransferPairs,
   detectTransferGroups,
+  documentRank,
   type TransferPairProposal,
 } from '../src/transfers/detect.js';
 
@@ -269,5 +270,164 @@ describe('transfer detection', () => {
     expect(summary.proposed).toBe(2);
     expect(summary.skipped).toBe(1);
     expect(summary.groupsCreated).toBe(1);
+  });
+});
+
+describe('anchored transfer suggestions', () => {
+  it('keeps all anchor alternatives and excludes other currencies', async () => {
+    const db = new DatabaseSync(':memory:');
+    migrateDatabase(db);
+    seedTransferPair(db);
+    db.prepare(
+      "INSERT INTO transactions (id, account_id, occurred_at, amount_cents, currency, raw_json, synced_at) VALUES ('alternate', 'acct-savings', '2026-06-10T10:20:00Z', 100000, 'BRL', '{}', '2026-06-10')",
+    ).run();
+    const proposals: TransferPairProposal[] = [];
+    await detectTransferGroups(db, {
+      windowHours: 1,
+      feeToleranceCents: 0,
+      dryRun: true,
+      anchorTransactionId: 'tx-out',
+      onProposal: (pair) => proposals.push(pair),
+    });
+    expect(proposals.map((pair) => pair.destination.id).sort()).toEqual(['alternate', 'tx-in']);
+    db.prepare("UPDATE transactions SET currency = 'USD' WHERE id = 'alternate'").run();
+    proposals.length = 0;
+    await detectTransferGroups(db, {
+      windowHours: 1,
+      feeToleranceCents: 0,
+      dryRun: true,
+      anchorTransactionId: 'tx-out',
+      onProposal: (pair) => proposals.push(pair),
+    });
+    expect(proposals.map((pair) => pair.destination.id)).toEqual(['tx-in']);
+    db.close();
+  });
+});
+
+describe('ambiguous transfer regression', () => {
+  function seedAlternatives(db: DatabaseSync) {
+    migrateDatabase(db);
+    seedTransferPair(db);
+    db.exec(`INSERT INTO accounts(id, connection_item_id, type, name, currency, raw_json, synced_at, bank_transfer_number, bank_branch, bank_account)
+      VALUES ('acct-invest','item-1','BANK','Investment','BRL','{}','2026-06-10','341/0001/00011111-9','0001','00011111-9');
+      UPDATE accounts SET bank_transfer_number='341/0001/00022222-0', bank_branch='0001', bank_account='00022222-0' WHERE id='acct-savings';
+      UPDATE transactions SET payer_document_key='cnpj:12345678000199',receiver_document_key='cpf:11111111111';
+      INSERT INTO transactions(id, account_id, occurred_at,amount_cents,currency,raw_json,synced_at,payer_document_key,receiver_document_key)
+      VALUES ('tx-second','acct-checking','2026-06-10T10:00:00Z',-100000,'BRL','{}','2026-06-10','cnpj:12345678000199','cpf:22222222222'),
+             ('tx-invest','acct-invest','2026-06-10T10:31:00Z',100000,'BRL','{}','2026-06-10','cnpj:12345678000199','cpf:11111111111');`);
+    const update = db.prepare('UPDATE transactions SET raw_json = ? WHERE id = ?');
+    for (const [id, accountNumber] of [
+      ['tx-out', '00022222-0'],
+      ['tx-second', '00011111-9'],
+    ]) {
+      update.run(
+        JSON.stringify({
+          paymentData: { receiver: { routingNumber: '341', branchNumber: '0001', accountNumber } },
+        }),
+        id ?? '',
+      );
+    }
+  }
+
+  async function proposals(db: DatabaseSync, anchor?: string) {
+    const result: TransferPairProposal[] = [];
+    await detectTransferGroups(db, {
+      windowHours: 1,
+      feeToleranceCents: 0,
+      dryRun: true,
+      ...(anchor ? { anchorTransactionId: anchor } : {}),
+      onProposal: (pair) => {
+        result.push(pair);
+      },
+    });
+    return result;
+  }
+
+  it('returns the full 2x2 alternatives and ranks exact bank accounts above misleading documents', async () => {
+    const db = new DatabaseSync(':memory:');
+    try {
+      seedAlternatives(db);
+      const all = await proposals(db);
+      expect(all).toHaveLength(4);
+      const second = await proposals(db, 'tx-second');
+      expect(second.map((pair) => pair.destination.id)).toEqual(['tx-invest', 'tx-in']);
+      expect(second[0]?.recipientAccountEvidence).toBe('match');
+      expect(second[1]?.recipientAccountEvidence).toBe('conflict');
+      expect(second[0]?.destination.accountName).toBe('Investment');
+      expect(second[0]?.destination.currency).toBe('BRL');
+      expect(documentRank(second[0] as TransferPairProposal)).toBe(-1);
+      const automatic = await detectTransferGroups(db, {
+        windowHours: 1,
+        feeToleranceCents: 0,
+        dryRun: false,
+      });
+      expect(automatic.groupsCreated).toBe(0);
+      confirmTransferPairs(db, [second[0] as TransferPairProposal]);
+      expect(await proposals(db, 'tx-second')).toEqual([]);
+      expect((await proposals(db, 'tx-out')).map((pair) => pair.destination.id)).toEqual(['tx-in']);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('ranks agreement before missing documents and conflict, and never automatically links a conflict', async () => {
+    const db = new DatabaseSync(':memory:');
+    try {
+      seedAlternatives(db);
+      db.exec(
+        "UPDATE transactions SET raw_json='{}'; UPDATE transactions SET receiver_document_key=NULL WHERE id='tx-invest';",
+      );
+      const ranked = await proposals(db, 'tx-out');
+      expect(ranked.map((pair) => pair.destination.id)).toEqual(['tx-in', 'tx-invest']);
+      expect(documentRank(ranked[0] as TransferPairProposal)).toBe(2);
+      db.exec(
+        "DELETE FROM transactions WHERE id IN ('tx-second','tx-invest'); UPDATE transactions SET receiver_document_key='cpf:22222222222' WHERE id='tx-in';",
+      );
+      const summary = await detectTransferGroups(db, {
+        windowHours: 1,
+        feeToleranceCents: 0,
+        dryRun: false,
+      });
+      expect(summary.groupsCreated).toBe(0);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('atomically rejects overlapping or stale pairs and cannot reuse a confirmed leg', async () => {
+    const db = new DatabaseSync(':memory:');
+    try {
+      seedAlternatives(db);
+      const choices = await proposals(db, 'tx-out');
+      expect(() => confirmTransferPairs(db, choices)).toThrow('already linked');
+      expect(db.prepare('SELECT * FROM transfer_groups').all()).toEqual([]);
+      const chosen = choices[0] as TransferPairProposal;
+      db.exec("UPDATE transactions SET amount_cents=200000 WHERE id='tx-in';");
+      expect(() => confirmTransferPairs(db, [chosen])).toThrow('stale or invalid');
+      expect(db.prepare('SELECT * FROM transfer_groups').all()).toEqual([]);
+      db.exec("UPDATE transactions SET amount_cents=100000 WHERE id='tx-in';");
+      confirmTransferPairs(db, [chosen]);
+      expect(() => confirmTransferPairs(db, [chosen])).toThrow('already linked');
+      expect(db.prepare('SELECT * FROM transfer_groups').all()).toHaveLength(1);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('does not expand an explicitly empty filtered scope to the whole database', async () => {
+    const db = new DatabaseSync(':memory:');
+    try {
+      seedAlternatives(db);
+      const result = await detectTransferGroups(db, {
+        windowHours: 1,
+        feeToleranceCents: 0,
+        dryRun: true,
+        transactionIds: [],
+      });
+      expect(result.candidatesScanned).toBe(0);
+      expect(result.proposed).toBe(0);
+    } finally {
+      db.close();
+    }
   });
 });

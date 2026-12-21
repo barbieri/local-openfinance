@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { MdChevronRight, MdExpandMore } from 'react-icons/md';
 import { matchesSearch } from '../../lib/normalize.js';
+import { labelBadgeStyle } from '../labels/label-colors.js';
 import { EditIconButton } from '../ui/EditIconButton.js';
 import { MaterialIcon } from '../ui/IconPicker.js';
 import { CategoryEditDialog } from './CategoryEditDialog.js';
@@ -125,8 +126,8 @@ function CategoryTreeNode({
           <span className="inline-block w-5" />
         )}
         <span
-          className="inline-flex rounded p-0.5"
-          style={{ color, backgroundColor: `${color}18` }}
+          className="label-badge inline-flex rounded p-0.5"
+          style={labelBadgeStyle(color, '18')}
         >
           <MaterialIcon name={icon} className="size-4" />
         </span>

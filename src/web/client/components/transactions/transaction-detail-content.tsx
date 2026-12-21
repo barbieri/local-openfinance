@@ -26,12 +26,13 @@ import { FormattedDate, FormattedDateTime } from '../format/dates.js';
 import { ForeignCurrencyAmount } from '../format/ForeignCurrencyAmount.js';
 import { FormattedCurrency } from '../format/FormattedCurrency.js';
 import { ActionIconButton } from '../ui/EditIconButton.js';
-import type { TransferPairProposal } from './DetectTransfersDialog.js';
 import { DuplicateRelations } from './DuplicateRelations.js';
 import { PaymentDocumentFields } from './PaymentDocumentFields.js';
 import { TransactionClassificationForm } from './TransactionClassificationForm.js';
 import type { TransferRelatedLeg } from './TransferLinkTooltip.js';
+import { TransferProposalDetails } from './TransferProposalDetails.js';
 import type { TransactionDetailRow } from './transaction-detail-types.js';
+import type { TransferPairProposal } from './transfer-proposal.js';
 
 function formatTransactionRawJson(rawJson: string): string {
   try {
@@ -695,10 +696,11 @@ function PendingTransferSection({
   readonly linked: boolean;
 }) {
   const { t } = useTranslation();
-  const { data } = useQuery({
+  const { data, error } = useQuery({
     queryKey: ['transfer-suggestion', transactionId],
+    enabled: !linked,
     queryFn: () =>
-      apiJson<{ suggestion: TransferPairProposal | null }>(
+      apiJson<{ suggestions?: TransferPairProposal[]; suggestion?: TransferPairProposal | null }>(
         `/api/transfers/suggestions/${transactionId}`,
       ),
   });
@@ -711,29 +713,44 @@ function PendingTransferSection({
       }),
     onSuccess: async () => {
       void queryClient.invalidateQueries({ queryKey: ['transactions'] });
-      void queryClient.invalidateQueries({ queryKey: ['transfer-suggestion', transactionId] });
-      await queryClient.invalidateQueries({ queryKey: ['transaction-detail', transactionId] });
+      void queryClient.invalidateQueries({ queryKey: ['transfer-suggestion'] });
+      await queryClient.invalidateQueries({ queryKey: ['transaction-detail'] });
     },
     onError: (error: Error) => {
       toast.error(t('toast.error'), { description: error.message, duration: Infinity });
     },
   });
-  const suggestion = data?.suggestion;
-  if (!suggestion || linked) return null;
+  const suggestions = data?.suggestions ?? (data?.suggestion ? [data.suggestion] : []);
+  if (linked) return null;
+  if (error)
+    return (
+      <p role="alert">
+        {t('transferEvidence.error')}: {error.message}
+      </p>
+    );
+  if (suggestions.length === 0) return null;
   return (
     <section className="space-y-2 rounded-md border border-primary/40 bg-primary/5 p-3">
       <h3 className="font-medium">{t('transactionDetail.pendingTransfer')}</h3>
       <p className="text-sm text-muted-foreground">
         {t('transactionDetail.pendingTransferDescription')}
       </p>
-      <button
-        type="button"
-        className="rounded bg-primary px-2 py-1 text-xs text-primary-foreground disabled:opacity-50"
-        disabled={confirmTransfer.isPending}
-        onClick={() => confirmTransfer.mutate(suggestion)}
-      >
-        {t('transactionDetail.confirmTransfer')}
-      </button>
+      {suggestions.map((suggestion) => (
+        <div
+          key={`${suggestion.source.id}:${suggestion.destination.id}`}
+          className="space-y-2 rounded border border-border bg-background p-3"
+        >
+          <TransferProposalDetails proposal={suggestion} />
+          <button
+            type="button"
+            className="rounded bg-primary px-2 py-1 text-xs text-primary-foreground disabled:opacity-50"
+            disabled={confirmTransfer.isPending}
+            onClick={() => confirmTransfer.mutate(suggestion)}
+          >
+            {t('transactionDetail.confirmTransfer')}
+          </button>
+        </div>
+      ))}
     </section>
   );
 }

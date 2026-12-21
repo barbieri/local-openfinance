@@ -344,3 +344,20 @@ Each sibling is expanded read-only with account, status, amount, occurrence,
 installment and purchase identity, accepted classification, labels and notes.
 Loading, failures and an empty recorded plan are explicit. No navigation is
 required and this section adds no mutation actions.
+
+### Transfer alternatives
+
+The triage transfer card displays every candidate, with both legs' account,
+localized date and time, amount/currency, description, payer/receiver CPF/CNPJ,
+and transaction permalinks. Document agreement is supporting evidence, never
+proof; conflicts and missing evidence are explicitly identified. Fetch errors
+remain visible. Each alternative has its own confirmation action.
+
+Confirmation invalidates all transfer-suggestion and transaction-detail caches.
+The detection dialog removes all alternatives touching either confirmed leg.
+Bulk linking is disabled when candidates share legs or contain document conflicts.
+
+Transfer candidate cards also distinguish matching, conflicting, and missing
+recipient bank/branch/account evidence. An account match does not hide a
+provider CPF/CNPJ conflict. Transaction links open in a separate tab so the
+review position remains intact.

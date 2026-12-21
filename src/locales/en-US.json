@@ -2,6 +2,10 @@
   "app.title": "local-openfinance",
   "app.selectTab": "Select section",
   "app.moreActions": "More options",
+  "app.theme": "Theme",
+  "app.themeSystem": "System",
+  "app.themeLight": "Light",
+  "app.themeDark": "Dark",
   "app.language": "Language",
   "app.languageEnglish": "English",
   "app.languagePortuguese": "Português (Brasil)",
@@ -676,5 +680,16 @@
   "triage.candidatePairsElsewhere": "{{count}} pair comparison(s) appear under another observation in this queue. This warning still needs your review.",
   "triage.siblingsTitle": "Recorded installment siblings ({{count}})",
   "triage.siblingsSafety": "Existing installment-plan grouping, not duplicate evidence. Inspect each installment before deciding whether to monitor the observation. This section changes nothing.",
-  "triage.siblingsEmpty": "No other recorded installments found for this plan."
+  "triage.siblingsEmpty": "No other recorded installments found for this plan.",
+  "transferEvidence.payer": "Payer CPF/CNPJ",
+  "transferEvidence.receiver": "Receiver CPF/CNPJ",
+  "transferEvidence.missing": "Document evidence is incomplete; review before confirming.",
+  "transferEvidence.conflict": "Documents conflict. Review before confirming.",
+  "transferEvidence.agreement": "Documents agree; this does not prove a transfer.",
+  "transferEvidence.open": "Open transaction",
+  "transferEvidence.error": "Could not load transfer suggestions",
+  "transferEvidence.notProvided": "Not provided",
+  "transferEvidence.account.match": "Recipient bank, branch and account match.",
+  "transferEvidence.account.conflict": "Recipient bank account differs. Review before confirming.",
+  "transferEvidence.account.unknown": "Recipient account evidence is incomplete."
 }

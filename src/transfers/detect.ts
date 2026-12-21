@@ -20,10 +20,16 @@ export {
   formatTransferConfidencePercent,
 } from './score.js';
 
+export class TransferPairConflictError extends Error {}
+
 export type TransferKind = 'internal_transfer' | 'investment_funding' | 'bill_payment';
 
 export type TransferLeg = {
   readonly accountType?: string;
+  readonly accountName?: string;
+  readonly currency?: string;
+  readonly payerDocumentKey?: string | null;
+  readonly receiverDocumentKey?: string | null;
   readonly id: string;
   readonly accountId: string;
   readonly occurredAt: string;
@@ -39,6 +45,7 @@ export type TransferPairProposal = {
   readonly confidence: number;
   readonly amountConfidence: number;
   readonly timeConfidence: number;
+  readonly recipientAccountEvidence?: 'match' | 'conflict' | 'unknown';
 };
 
 export type ApiTransferPairProposal = {
@@ -48,6 +55,7 @@ export type ApiTransferPairProposal = {
   readonly confidence: number;
   readonly amountConfidence: number;
   readonly timeConfidence: number;
+  readonly recipientAccountEvidence?: 'match' | 'conflict' | 'unknown';
 };
 
 export function toTransferLeg(candidate: TransactionCandidate): TransferLeg {
@@ -55,6 +63,10 @@ export function toTransferLeg(candidate: TransactionCandidate): TransferLeg {
     id: candidate.id,
     accountId: candidate.accountId,
     accountType: candidate.accountType,
+    accountName: candidate.accountName ?? candidate.accountId,
+    currency: candidate.currency ?? 'BRL',
+    payerDocumentKey: candidate.payerDocumentKey ?? null,
+    receiverDocumentKey: candidate.receiverDocumentKey ?? null,
     occurredAt: candidate.occurredAt,
     amountCents: candidate.amountCents,
     merchantName: candidate.merchantName,
@@ -70,6 +82,7 @@ export function toApiTransferPairProposal(proposal: TransferPairProposal): ApiTr
     confidence: proposal.confidence,
     amountConfidence: proposal.amountConfidence,
     timeConfidence: proposal.timeConfidence,
+    recipientAccountEvidence: proposal.recipientAccountEvidence ?? 'unknown',
   };
 }
 
@@ -120,6 +133,7 @@ export type DetectTransfersOptions = {
   readonly feeToleranceCents: number;
   readonly dryRun: boolean;
   readonly confirmPair?: ((proposal: TransferPairProposal) => Promise<boolean>) | undefined;
+  readonly anchorTransactionId?: string;
   readonly transactionIds?: readonly string[] | undefined;
   readonly dateRange?:
     | { readonly startDate: string | null; readonly endDate: string | null }
@@ -138,9 +152,15 @@ export type DetectTransfersSummary = {
 };
 
 type TransactionCandidate = {
+  readonly receiverAccount?: string | null;
+  readonly ownAccount?: string | null;
+  readonly currency?: string;
+  readonly accountName?: string;
   readonly id: string;
   readonly accountId: string;
   readonly accountType: string;
+  readonly payerDocumentKey?: string | null;
+  readonly receiverDocumentKey?: string | null;
   readonly occurredAt: string;
   readonly amountCents: number;
   readonly merchantName: string | null;
@@ -188,7 +208,6 @@ export async function detectTransferGroups(
   }
 
   const candidates = loadUnlinkedTransactions(db, options);
-  const buckets = bucketCandidates(candidates);
   const state: LinkState = {
     groupsCreated: 0,
     membersLinked: 0,
@@ -196,13 +215,7 @@ export async function detectTransferGroups(
     skipped: 0,
     linked: new Set<string>(),
   };
-  const windowMs = options.windowHours * 60 * 60 * 1000;
-
-  await mapInParallel(
-    [...buckets.values()],
-    (bucket) => linkPairsInBucket(db, bucket, options, windowMs, state),
-    1,
-  );
+  await processCandidates(db, candidates, options, state);
 
   return {
     groupsCreated: state.groupsCreated,
@@ -213,83 +226,128 @@ export async function detectTransferGroups(
   };
 }
 
-function bucketCandidates(
+function collectProposals(
   candidates: readonly TransactionCandidate[],
-): Map<string, TransactionCandidate[]> {
-  const buckets = new Map<string, TransactionCandidate[]>();
-  for (const candidate of candidates) {
-    const key = String(Math.abs(candidate.amountCents));
-    const bucket = buckets.get(key) ?? [];
-    bucket.push(candidate);
-    buckets.set(key, bucket);
+  options: DetectTransfersOptions,
+): TransferPairProposal[] {
+  const windowMs = options.windowHours * 60 * 60 * 1000;
+  const proposals: TransferPairProposal[] = [];
+  const anchor = candidates.find((candidate) => candidate.id === options.anchorTransactionId);
+  const addPair = (left: TransactionCandidate, right: TransactionCandidate) => {
+    if (isOppositeTransferPair(left, right, windowMs, options.feeToleranceCents)) {
+      proposals.push(buildProposal(left, right, windowMs, options.feeToleranceCents));
+    }
+  };
+  if (options.anchorTransactionId) {
+    if (anchor) for (const candidate of candidates) addPair(anchor, candidate);
+    return proposals;
   }
-  return buckets;
+  for (const [index, left] of candidates.entries()) {
+    for (let j = index + 1; j < candidates.length; j++) {
+      const right = candidates[j];
+      if (!right) continue;
+      if (Date.parse(right.occurredAt) - Date.parse(left.occurredAt) > windowMs) break;
+      addPair(left, right);
+    }
+  }
+  return proposals;
 }
 
-async function linkPairsInBucket(
+function countProposalLegs(proposals: readonly TransferPairProposal[]): Map<string, number> {
+  const uses = new Map<string, number>();
+  for (const proposal of proposals) {
+    for (const id of [proposal.source.id, proposal.destination.id]) {
+      uses.set(id, (uses.get(id) ?? 0) + 1);
+    }
+  }
+  return uses;
+}
+
+async function processCandidates(
   db: DatabaseSync,
-  bucket: readonly TransactionCandidate[],
+  candidates: readonly TransactionCandidate[],
   options: DetectTransfersOptions,
-  windowMs: number,
   state: LinkState,
 ): Promise<void> {
+  const proposals = collectProposals(candidates, options);
+  proposals.sort(
+    (a, b) =>
+      accountRank(b) - accountRank(a) ||
+      documentRank(b) - documentRank(a) ||
+      b.confidence - a.confidence ||
+      a.source.id.localeCompare(b.source.id) ||
+      a.destination.id.localeCompare(b.destination.id),
+  );
+  const uses = countProposalLegs(proposals);
   await mapInParallel(
-    bucket,
-    async (left, leftIndex) => {
-      if (!left || state.linked.has(left.id)) {
+    proposals,
+    async (proposal) => {
+      if (state.linked.has(proposal.source.id) || state.linked.has(proposal.destination.id)) return;
+      const ambiguous =
+        (uses.get(proposal.source.id) ?? 0) > 1 || (uses.get(proposal.destination.id) ?? 0) > 1;
+      const needsReview = ambiguous || documentRank(proposal) < 0 || accountRank(proposal) < 0;
+      if (!options.dryRun && !options.confirmPair && needsReview) {
+        state.proposed += 1;
+        state.skipped += 1;
+        options.onProposal?.(proposal);
         return;
       }
-
-      await linkFirstMatchingPair(db, bucket, leftIndex, left, options, windowMs, state);
+      if (await confirmTransferProposal(proposal, options, state)) {
+        persistTransferPair(db, proposal.source, proposal.destination, proposal, false, state);
+      }
     },
     1,
   );
 }
 
-async function linkFirstMatchingPair(
-  db: DatabaseSync,
-  bucket: readonly TransactionCandidate[],
-  leftIndex: number,
-  left: TransactionCandidate,
-  options: DetectTransfersOptions,
-  windowMs: number,
-  state: LinkState,
-): Promise<boolean> {
-  return findAndLinkMatchingPair(db, bucket, leftIndex + 1, left, options, windowMs, state);
+function accountRank(pair: TransferPairProposal): number {
+  return pair.recipientAccountEvidence === 'match'
+    ? 1
+    : pair.recipientAccountEvidence === 'conflict'
+      ? -1
+      : 0;
 }
 
-async function findAndLinkMatchingPair(
-  db: DatabaseSync,
-  bucket: readonly TransactionCandidate[],
-  rightIndex: number,
-  left: TransactionCandidate,
-  options: DetectTransfersOptions,
-  windowMs: number,
-  state: LinkState,
-): Promise<boolean> {
-  if (rightIndex >= bucket.length) {
-    return false;
-  }
+function recipientEvidence(
+  source: TransactionCandidate,
+  destination: TransactionCandidate,
+): 'match' | 'conflict' | 'unknown' {
+  if (!source.receiverAccount || !destination.ownAccount) return 'unknown';
+  return source.receiverAccount === destination.ownAccount ? 'match' : 'conflict';
+}
 
-  const right = bucket[rightIndex];
-  if (!right || state.linked.has(right.id)) {
-    return findAndLinkMatchingPair(db, bucket, rightIndex + 1, left, options, windowMs, state);
-  }
+function accountIdentity(bank: unknown, branch: unknown, account: unknown): string | null {
+  const routing = typeof bank === 'string' ? bank.split('/')[0] : bank;
+  const parts = [routing, branch, account].map((value) =>
+    String(value ?? '')
+      .replace(/\D/g, '')
+      .replace(/^0+(?=\d)/, ''),
+  );
+  return parts.every(Boolean) ? parts.join('/') : null;
+}
 
-  if (!isOppositeTransferPair(left, right, windowMs, options.feeToleranceCents)) {
-    return findAndLinkMatchingPair(db, bucket, rightIndex + 1, left, options, windowMs, state);
+function receiverAccount(raw: unknown): string | null {
+  try {
+    const receiver = JSON.parse(String(raw ?? '{}'))?.paymentData?.receiver;
+    return accountIdentity(
+      receiver?.routingNumber,
+      receiver?.branchNumber,
+      receiver?.accountNumber,
+    );
+  } catch {
+    return null;
   }
+}
 
-  const proposal = buildProposal(left, right, windowMs, options.feeToleranceCents);
-  const accepted = await confirmTransferProposal(proposal, options, state);
-  if (!accepted) {
-    return findAndLinkMatchingPair(db, bucket, rightIndex + 1, left, options, windowMs, state);
+export function documentRank(pair: TransferPairProposal): number {
+  let rank = 0;
+  for (const key of ['payerDocumentKey', 'receiverDocumentKey'] as const) {
+    const source = pair.source[key];
+    const destination = pair.destination[key];
+    if (source && destination && source !== destination) return -1;
+    if (source && destination) rank += 1;
   }
-
-  if (!persistTransferPair(db, left, right, proposal, options.dryRun, state)) {
-    return findAndLinkMatchingPair(db, bucket, rightIndex + 1, left, options, windowMs, state);
-  }
-  return true;
+  return rank;
 }
 
 async function confirmTransferProposal(
@@ -337,6 +395,7 @@ function buildProposal(
     source,
     destination,
     kind: inferTransferKind(left, right),
+    recipientAccountEvidence: recipientEvidence(source, destination),
     confidence: score.confidence,
     amountConfidence: score.amount,
     timeConfidence: score.time,
@@ -381,6 +440,20 @@ function persistTransferPairUnchecked(
   proposal: TransferPairProposal,
   state: LinkState,
 ): void {
+  if (
+    left.id === right.id ||
+    left.accountId === right.accountId ||
+    left.amountCents * right.amountCents >= 0 ||
+    state.linked.has(left.id) ||
+    state.linked.has(right.id) ||
+    db
+      .prepare(
+        "SELECT 1 FROM transfer_group_members WHERE entry_type = 'transaction' AND entry_id IN (?, ?)",
+      )
+      .get(left.id, right.id)
+  ) {
+    throw new TransferPairConflictError('Transfer legs are invalid or already linked');
+  }
   const groupId = randomUUID();
   const now = new Date().toISOString();
 
@@ -416,6 +489,18 @@ export function confirmTransferPairs(
       if (!source || !destination) {
         throw new TransactionNotActiveError([pair.source.id, pair.destination.id]);
       }
+      if (
+        source.amountCents >= 0 ||
+        destination.amountCents <= 0 ||
+        !isOppositeTransferPair(
+          source,
+          destination,
+          DEFAULT_TRANSFER_WINDOW_HOURS * 3600000,
+          DEFAULT_TRANSFER_FEE_TOLERANCE_CENTS,
+        )
+      ) {
+        throw new TransferPairConflictError('Transfer pair is stale or invalid');
+      }
       persistTransferPairUnchecked(
         db,
         source,
@@ -443,8 +528,26 @@ function loadUnlinkedTransactions(
     dryRun: false,
   },
 ): TransactionCandidate[] {
+  if (options.transactionIds?.length === 0) return [];
   const params: unknown[] = [];
   let extraWhere = '';
+  if (options.anchorTransactionId) {
+    const anchor = loadTransactionCandidateById(db, options.anchorTransactionId);
+    if (!anchor) return [];
+    const time = Date.parse(anchor.occurredAt);
+    if (!Number.isFinite(time)) return [];
+    extraWhere +=
+      ' AND julianday(t.occurred_at) BETWEEN julianday(?) AND julianday(?) AND ABS(ABS(' +
+      TRANSACTION_ACCOUNT_AMOUNT_CENTS_SQL +
+      ') - ?) <= ? AND t.currency = ?';
+    params.push(
+      new Date(time - options.windowHours * 3600000).toISOString(),
+      new Date(time + options.windowHours * 3600000).toISOString(),
+      Math.abs(anchor.amountCents),
+      options.feeToleranceCents,
+      anchor.currency,
+    );
+  }
 
   if (options.transactionIds && options.transactionIds.length > 0) {
     extraWhere += ` AND t.id IN (${options.transactionIds.map(() => '?').join(', ')})`;
@@ -461,11 +564,12 @@ function loadUnlinkedTransactions(
     params.push(options.dateRange.endDate);
   }
 
+  const accountNames = new Map<string, string>();
   return db
     .prepare(
       `SELECT t.id, t.account_id, t.occurred_at, ${TRANSACTION_ACCOUNT_AMOUNT_CENTS_SQL} AS amount_cents,
-              t.merchant_name, t.description,
-              a.type AS account_type
+              t.merchant_name, t.description, t.payer_document_key, t.receiver_document_key,
+              a.type AS account_type, t.currency, t.raw_json, a.bank_transfer_number, a.bank_branch, a.bank_account
        FROM transactions t
        JOIN accounts a ON a.id = t.account_id
        WHERE a.type = 'BANK'
@@ -475,21 +579,10 @@ function loadUnlinkedTransactions(
        )
        AND ${VISIBLE_ACCOUNT_TRANSACTIONS_WHERE}
        AND t.deleted_at IS NULL${extraWhere}
-       ORDER BY t.occurred_at ASC`,
+       ORDER BY julianday(t.occurred_at) ASC, t.id ASC`,
     )
     .all(...(params as never[]))
-    .map((row) => {
-      const record = row as Record<string, unknown>;
-      return {
-        id: String(record['id']),
-        accountId: String(record['account_id']),
-        accountType: String(record['account_type']),
-        occurredAt: String(record['occurred_at']),
-        amountCents: Number(record['amount_cents']),
-        merchantName: typeof record['merchant_name'] === 'string' ? record['merchant_name'] : null,
-        description: typeof record['description'] === 'string' ? record['description'] : null,
-      };
-    });
+    .map((row) => mapTransactionCandidate(db, row as Record<string, unknown>, accountNames));
 }
 
 function linkManualPair(
@@ -535,8 +628,8 @@ function loadTransactionCandidateById(db: DatabaseSync, id: string): Transaction
   const row = db
     .prepare(
       `SELECT t.id, t.account_id, t.occurred_at, ${TRANSACTION_ACCOUNT_AMOUNT_CENTS_SQL} AS amount_cents,
-              t.merchant_name, t.description,
-              a.type AS account_type
+              t.merchant_name, t.description, t.payer_document_key, t.receiver_document_key,
+              a.type AS account_type, t.currency, t.raw_json, a.bank_transfer_number, a.bank_branch, a.bank_account
        FROM transactions t
        JOIN accounts a ON a.id = t.account_id
        WHERE t.id = ? AND t.deleted_at IS NULL`,
@@ -547,10 +640,34 @@ function loadTransactionCandidateById(db: DatabaseSync, id: string): Transaction
     return null;
   }
 
+  return mapTransactionCandidate(db, row, new Map());
+}
+
+function mapTransactionCandidate(
+  db: DatabaseSync,
+  row: Record<string, unknown>,
+  accountNames: Map<string, string>,
+): TransactionCandidate {
+  const accountId = String(row['account_id']);
+  let accountName = accountNames.get(accountId);
+  if (accountName === undefined) {
+    accountName = resolveAccountDisplayName(db, accountId);
+    accountNames.set(accountId, accountName);
+  }
   return {
+    receiverAccount: receiverAccount(row['raw_json']),
+    ownAccount: accountIdentity(
+      row['bank_transfer_number'],
+      row['bank_branch'],
+      row['bank_account'],
+    ),
     id: String(row['id']),
     accountId: String(row['account_id']),
     accountType: String(row['account_type']),
+    currency: String(row['currency']),
+    accountName,
+    payerDocumentKey: row['payer_document_key'] as string | null,
+    receiverDocumentKey: row['receiver_document_key'] as string | null,
     occurredAt: String(row['occurred_at']),
     amountCents: Number(row['amount_cents']),
     merchantName: typeof row['merchant_name'] === 'string' ? row['merchant_name'] : null,
@@ -564,7 +681,11 @@ function isOppositeTransferPair(
   windowMs: number,
   feeToleranceCents: number,
 ): boolean {
-  if (left.id === right.id || left.accountId === right.accountId) {
+  if (
+    left.currency !== right.currency ||
+    left.id === right.id ||
+    left.accountId === right.accountId
+  ) {
     return false;
   }
 

@@ -2,30 +2,13 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
-import { transactionAccountingAmount } from '../../../../db/transaction-foreign-amount.js';
 import { apiJson } from '../../lib/api.js';
 import { Confidence } from '../format/Confidence.js';
-import { FormattedCurrency } from '../format/FormattedCurrency.js';
 import { Dialog } from '../ui/Dialog.js';
+import { TransferProposalDetails } from './TransferProposalDetails.js';
+import { canLinkAll, type TransferPairProposal } from './transfer-proposal.js';
 
-export type TransferLeg = {
-  readonly accountType?: string;
-  readonly id: string;
-  readonly accountId: string;
-  readonly occurredAt: string;
-  readonly amountCents: number;
-  readonly merchantName: string | null;
-  readonly description: string | null;
-};
-
-export type TransferPairProposal = {
-  readonly source: TransferLeg;
-  readonly destination: TransferLeg;
-  readonly kind: string;
-  readonly confidence: number;
-  readonly amountConfidence: number;
-  readonly timeConfidence: number;
-};
+export type { TransferLeg, TransferPairProposal } from './transfer-proposal.js';
 
 export type DetectTransfersSummary = {
   readonly groupsCreated: number;
@@ -84,12 +67,17 @@ export function DetectTransfersDialog({
       }),
     onSuccess: (result, pairs) => {
       toast.success(t('detectTransfers.linked', { count: result.linked }));
-      const linkedKeys = new Set(pairs.map(pairKey));
+      const linkedKeys = new Set(pairs.flatMap((pair) => [pair.source.id, pair.destination.id]));
       setState((prev) => ({
         ...prev,
-        proposals: prev.proposals.filter((proposal) => !linkedKeys.has(pairKey(proposal))),
+        proposals: prev.proposals.filter(
+          (proposal) =>
+            !linkedKeys.has(proposal.source.id) && !linkedKeys.has(proposal.destination.id),
+        ),
       }));
       void queryClient.invalidateQueries({ queryKey: ['transactions'] });
+      void queryClient.invalidateQueries({ queryKey: ['transfer-suggestion'] });
+      void queryClient.invalidateQueries({ queryKey: ['transaction-detail'] });
       onLinked();
     },
     onError: (error: Error) => {
@@ -110,7 +98,7 @@ export function DetectTransfersDialog({
           <button
             type="button"
             className="rounded bg-primary px-3 py-1 text-sm text-primary-foreground disabled:opacity-50"
-            disabled={proposals.length === 0 || linkMutation.isPending}
+            disabled={proposals.length === 0 || !canLinkAll(proposals) || linkMutation.isPending}
             onClick={() => linkMutation.mutate(proposals)}
           >
             {t('detectTransfers.linkAll', { count: proposals.length })}
@@ -154,16 +142,7 @@ export function DetectTransfersDialog({
                   />
                 </span>
               </div>
-              <TransferLegLine
-                label={t('detectTransfers.outLeg')}
-                leg={proposal.source}
-                accountName={accountNames[proposal.source.accountId]}
-              />
-              <TransferLegLine
-                label={t('detectTransfers.inLeg')}
-                leg={proposal.destination}
-                accountName={accountNames[proposal.destination.accountId]}
-              />
+              <TransferProposalDetails proposal={proposal} accountNames={accountNames} />
               <div className="mt-2 flex gap-2">
                 <button
                   type="button"
@@ -194,33 +173,5 @@ export function DetectTransfersDialog({
         </ul>
       )}
     </Dialog>
-  );
-}
-
-function TransferLegLine({
-  label,
-  leg,
-  accountName,
-}: {
-  readonly label: string;
-  readonly leg: TransferLeg;
-  readonly accountName: string | undefined;
-}) {
-  const description = leg.merchantName ?? leg.description ?? '—';
-  return (
-    <div className="text-sm">
-      <span className="font-medium text-muted-foreground">{label}: </span>
-      <span>{accountName ?? leg.accountId}</span>
-      <span className="text-muted-foreground"> · </span>
-      <FormattedCurrency
-        amountCents={transactionAccountingAmount(leg.amountCents, leg.accountType)}
-        currency="BRL"
-      />
-      <span className="text-muted-foreground">
-        {' '}
-        · {leg.occurredAt.slice(0, 16).replace('T', ' ')}
-      </span>
-      <div className="truncate text-xs text-muted-foreground">{description}</div>
-    </div>
   );
 }

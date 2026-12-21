@@ -50,3 +50,12 @@ There is no inline label creation from transaction classification UI.
 Persist label ids, not names or paths.
 
 Legacy proposal paths may be resolved only when reading old stored proposals.
+
+## Badge contrast
+
+In dark mode (including system-selected dark mode), label badges use the saved
+hue as an opaque background and the higher-contrast black or white foreground
+for text and icons. All badge variants share this presentation; saved label
+colors and light-mode presentation remain unchanged.
+
+Label tree color icons share the label badge contrast treatment, retaining their original light-mode tint.

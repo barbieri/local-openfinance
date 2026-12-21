@@ -45,3 +45,5 @@ work in the repository.
 - `classification-trends.md`
 - `credit-card-statement-correlation.md`
 - `investment-position-history.md`
+
+- [Transfer candidate review](transaction-matching.md).

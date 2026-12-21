@@ -1,3 +1,4 @@
+import { labelBadgeStyle } from '../labels/label-colors.js';
 import { MaterialIcon } from '../ui/IconPicker.js';
 import { Tooltip } from '../ui/Tooltip.js';
 import type { CategoryPresentation } from './category-badge-presentation.js';
@@ -10,10 +11,7 @@ type CategoryBadgeProps = {
 };
 
 export function CategoryBadge({ presentation, variant = 'full' }: CategoryBadgeProps) {
-  const chipStyle = {
-    color: presentation.color,
-    backgroundColor: `${presentation.color}20`,
-  };
+  const chipStyle = labelBadgeStyle(presentation.color);
   const pathLabel = presentation.path ?? presentation.name;
   const tooltipLabel = pathLabel;
   const textLabel = variant === 'short' ? presentation.name : pathLabel;
@@ -22,7 +20,7 @@ export function CategoryBadge({ presentation, variant = 'full' }: CategoryBadgeP
     return (
       <Tooltip content={tooltipLabel}>
         <span
-          className="inline-flex size-7 cursor-default items-center justify-center rounded-md"
+          className="label-badge inline-flex size-7 cursor-default items-center justify-center rounded-md"
           style={chipStyle}
         >
           <MaterialIcon name={presentation.icon} size={18} />
@@ -33,7 +31,7 @@ export function CategoryBadge({ presentation, variant = 'full' }: CategoryBadgeP
 
   return (
     <span
-      className="flex w-full max-w-full items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium"
+      className="label-badge flex w-full max-w-full items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium"
       style={chipStyle}
       title={tooltipLabel}
     >

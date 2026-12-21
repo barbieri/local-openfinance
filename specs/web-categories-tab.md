@@ -51,3 +51,5 @@ Persist category ids, not display names.
 
 Hierarchical select options may use `only:{id}` for exact-match filtering. Strip
 that prefix with `resolveStoredCategorySelectId()` before persisting.
+
+Category badges, path badges, tree color icons, and edit previews preserve their light-mode hues and tints; dark mode uses the opaque category hue with the higher-contrast black or white foreground, including Vestuário (#1714a3) and Viagens (#7b5a96).

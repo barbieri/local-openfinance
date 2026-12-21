@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { apiJson } from '../../lib/api.js';
+import { labelBadgeStyle } from '../labels/label-colors.js';
 import { Dialog } from '../ui/Dialog.js';
 import { IconPicker, MaterialIcon } from '../ui/IconPicker.js';
 
@@ -120,8 +121,8 @@ export function CategoryEditDialog({ category, onClose }: CategoryEditDialogProp
               />
               <span className="font-mono text-xs text-muted-foreground">{form.color}</span>
               <span
-                className="inline-flex items-center rounded p-1"
-                style={{ backgroundColor: `${form.color}22`, color: form.color }}
+                className="label-badge inline-flex items-center rounded p-1"
+                style={labelBadgeStyle(form.color, '22')}
               >
                 <MaterialIcon name={form.icon} className="size-5" />
               </span>

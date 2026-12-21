@@ -1,4 +1,4 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import { MdExpandMore, MdMoreVert } from 'react-icons/md';
 import { toast } from 'sonner';
@@ -7,6 +7,7 @@ import { useReferenceData } from './hooks/use-entity-ref.js';
 import { type LogoutResult, logout } from './lib/auth.js';
 import { i18n, setUiLocale } from './lib/i18n.js';
 import { type TabId, useAppNavigation } from './lib/navigation.js';
+import { readUiTheme, setUiTheme, subscribeToTheme } from './lib/theme.js';
 import { BackgroundJobsProvider } from './providers/BackgroundJobsProvider.js';
 
 const TransactionsPage = lazy(() =>
@@ -226,6 +227,7 @@ function MobileTabSelect({
 
 function AppMenu({ onLogout }: { readonly onLogout: () => Promise<LogoutResult> }) {
   const { t } = useTranslation();
+  const theme = useSyncExternalStore(subscribeToTheme, readUiTheme);
   const reportLogout = async () => {
     const result = await onLogout();
     if (!result.ok) {
@@ -256,6 +258,22 @@ function AppMenu({ onLogout }: { readonly onLogout: () => Promise<LogoutResult> 
           >
             <option value="en-US">{t('app.languageEnglish')}</option>
             <option value="pt-BR">{t('app.languagePortuguese')}</option>
+          </select>
+        </label>
+        <label className="flex items-center justify-between gap-3 px-2 py-1 text-sm">
+          <span>{t('app.theme')}</span>
+          <select
+            className="rounded border border-border bg-background px-2 py-1 text-sm"
+            value={theme}
+            aria-label={t('app.theme')}
+            onChange={(event) => {
+              const value = event.target.value;
+              setUiTheme(value === 'light' || value === 'dark' ? value : 'system');
+            }}
+          >
+            <option value="system">{t('app.themeSystem')}</option>
+            <option value="light">{t('app.themeLight')}</option>
+            <option value="dark">{t('app.themeDark')}</option>
           </select>
         </label>
         <button

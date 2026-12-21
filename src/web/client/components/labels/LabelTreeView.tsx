@@ -5,6 +5,7 @@ import { matchesSearch } from '../../lib/normalize.js';
 import { ActionIconButton, EditIconButton } from '../ui/EditIconButton.js';
 import { MaterialIcon } from '../ui/IconPicker.js';
 import { LabelEditDialog, type LabelRecord } from './LabelEditDialog.js';
+import { labelBadgeStyle } from './label-colors.js';
 import { buildLabelTree, type LabelNode } from './label-tree-build.js';
 
 export function LabelTreeView({ byId }: { readonly byId: Record<string, LabelRecord> }) {
@@ -128,8 +129,8 @@ function LabelTreeNode({
           <span className="inline-block w-5" />
         )}
         <span
-          className="inline-flex rounded p-0.5"
-          style={{ color: node.color, backgroundColor: `${node.color}18` }}
+          className="label-badge inline-flex rounded p-0.5"
+          style={labelBadgeStyle(node.color, '18')}
         >
           <MaterialIcon name={node.icon} className="size-4" />
         </span>

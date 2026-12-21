@@ -1,5 +1,6 @@
 import { MaterialIcon } from '../ui/IconPicker.js';
 import { Tooltip } from '../ui/Tooltip.js';
+import { labelBadgeStyle } from './label-colors.js';
 
 export type LabelPresentation = {
   readonly id: string;
@@ -20,16 +21,13 @@ export function LabelBadge({
   readonly variant?: LabelBadgeVariant;
   readonly onRemove?: (labelId: string) => void;
 }) {
-  const chipStyle = {
-    color: label.color,
-    backgroundColor: `${label.color}20`,
-  };
+  const chipStyle = labelBadgeStyle(label.color);
   const textLabel = variant === 'short' ? label.name : label.path;
 
   if (variant === 'icon') {
     const iconChip = (
       <span
-        className={`inline-flex size-7 items-center justify-center rounded-md ${onRemove ? 'cursor-pointer hover:opacity-80' : 'cursor-default'}`}
+        className={`label-badge inline-flex size-7 items-center justify-center rounded-md ${onRemove ? 'cursor-pointer hover:opacity-80' : 'cursor-default'}`}
         style={chipStyle}
       >
         <MaterialIcon name={label.icon} size={18} />
@@ -53,7 +51,7 @@ export function LabelBadge({
 
   const chip = (
     <span
-      className={`flex w-full max-w-full items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${onRemove ? 'cursor-pointer hover:opacity-80' : ''}`}
+      className={`label-badge flex w-full max-w-full items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${onRemove ? 'cursor-pointer hover:opacity-80' : ''}`}
       style={chipStyle}
       title={onRemove ? `${label.path} — click to remove` : label.path}
     >

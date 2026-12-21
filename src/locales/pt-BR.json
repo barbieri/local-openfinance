@@ -2,6 +2,10 @@
   "app.title": "local-openfinance",
   "app.selectTab": "Selecionar seção",
   "app.moreActions": "Mais opções",
+  "app.theme": "Tema",
+  "app.themeSystem": "Sistema",
+  "app.themeLight": "Claro",
+  "app.themeDark": "Escuro",
   "app.language": "Idioma",
   "app.languageEnglish": "Inglês",
   "app.languagePortuguese": "Português (Brasil)",
@@ -676,5 +680,16 @@
   "triage.candidatePairsElsewhere": "{{count}} comparação(ões) aparece(m) em outra observação desta fila. Este aviso ainda precisa da sua revisão.",
   "triage.siblingsTitle": "Parcelas relacionadas registradas ({{count}})",
   "triage.siblingsSafety": "Agrupamento do plano de parcelas existente, não evidência de duplicidade. Confira cada parcela antes de decidir monitorar a observação. Esta seção não altera nada.",
-  "triage.siblingsEmpty": "Nenhuma outra parcela registrada encontrada para este plano."
+  "triage.siblingsEmpty": "Nenhuma outra parcela registrada encontrada para este plano.",
+  "transferEvidence.payer": "CPF/CNPJ do pagador",
+  "transferEvidence.receiver": "CPF/CNPJ do recebedor",
+  "transferEvidence.missing": "Evidência documental incompleta; revise antes de confirmar.",
+  "transferEvidence.conflict": "Documentos conflitantes. Revise antes de confirmar.",
+  "transferEvidence.agreement": "Documentos coincidem; isso não comprova uma transferência.",
+  "transferEvidence.open": "Abrir transação",
+  "transferEvidence.error": "Não foi possível carregar sugestões de transferência",
+  "transferEvidence.notProvided": "Não informado",
+  "transferEvidence.account.match": "Banco, agência e conta do destinatário conferem.",
+  "transferEvidence.account.conflict": "A conta bancária do destinatário difere. Revise antes de confirmar.",
+  "transferEvidence.account.unknown": "Os dados da conta do destinatário estão incompletos."
 }
