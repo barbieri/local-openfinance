@@ -72,8 +72,14 @@ The web UI is for personal localhost use only.
   `Authorization` header fails with 401 on protected routes even if the request
   also has a valid cookie.
 - The header menu after Sync contains language selection, theme selection, and log out.
-- The language defaults to the browser locale and an override is stored in
-  `sessionStorage` for the current browser session.
+- Language and theme choices are non-sensitive browser preferences stored in
+  `localStorage`, so they survive closing and reopening the browser. Language
+  defaults to the browser locale and uses `local-openfinance.ui-locale`; theme
+  defaults to System and uses `local-openfinance.ui-theme`. Preferences are
+  specific to the browser profile and app origin, not the authenticated session.
+  An existing session-only language choice is migrated on startup unless a
+  persistent choice already exists. Unavailable storage does not prevent using
+  either selector for the current page.
 - Log out calls the server, revokes the persisted session, expires the cookie,
   clears cached API data, and re-prompts. The client keeps the authenticated UI
   and reports the error when the request fails so the user can retry.
