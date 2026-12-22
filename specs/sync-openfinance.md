@@ -113,6 +113,34 @@ Bypass incremental skips with:
 
 Force upsert re-upserts all rows, including categories.
 
+### Completed CDB withdrawals
+
+Only investments with subtype `CDB` and status `TOTAL_WITHDRAWAL` stop
+fetching investment transactions after a successful terminal full-history scan.
+Investment list metadata is still fetched and upserted on every sync.
+
+The first terminal observation paginates the entire transaction history and
+upserts every row, ignoring the overlap cutoff and known ids. This also applies
+to legacy investments with an ordinary occurrence cursor. Older final movements
+are retained and previously known movements receive their final provider values.
+
+Completion is recorded in the existing `sync_cursors` table under the separate
+resource `investment_transactions:total_withdrawal:<investment-id>`. Its
+`cursor_value` and `updated_at` contain the successful sync timestamp, not an
+occurrence date. The ordinary `investment_transactions:investment:<investment-id>`
+cursor remains separate. No schema migration or history deletion is needed.
+
+The completion marker is written only after pagination succeeds and cancellation
+is checked, including for an empty history. Terminal scans require an array of results and
+a nonnegative integer page count. Missing or invalid pagination metadata and
+empty pages before the advertised last page fail the scan instead of recording
+completion. Failed or cancelled scans leave no
+marker and retry the full scan on the next run, refreshing any partially written
+rows. Force upsert bypasses and invalidates an existing terminal marker before
+fetching, so a failed forced refresh also retries on an ordinary run. Observing
+any nonterminal status or non-CDB subtype invalidates the marker immediately,
+allowing a later terminal transition to scan the full history again.
+
 ## Account visibility during sync
 
 Per-account transaction fetches and credit-card bill fetches skip merged alias
