@@ -228,6 +228,10 @@ Example systemd units live in `examples/systemd/`.
 
 ## Commit series for review
 
+Work in the existing repository checkout. Do not create another clone or a Git
+worktree unless the user explicitly asks for one. Branch isolation alone is not
+permission to create another checkout.
+
 Each slice in a to-be-submitted series should be **one commit** with the
 finished behavior of that slice.
 

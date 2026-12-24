@@ -71,6 +71,22 @@ export function readPagedRows(
   };
 }
 
+export function readCompletePagedRows(result: Record<string, unknown>, page: number) {
+  const rows = result['results'];
+  const totalPages = result['totalPages'];
+  if (
+    !Array.isArray(rows) ||
+    typeof totalPages !== 'number' ||
+    !Number.isInteger(totalPages) ||
+    totalPages < 0 ||
+    (totalPages < page && !(page === 1 && totalPages === 0 && rows.length === 0)) ||
+    (rows.length === 0 && page < totalPages)
+  ) {
+    throw new Error(`Incomplete paginated response on page ${page}`);
+  }
+  return readPagedRows(result, page);
+}
+
 export function readResultRecords(
   result: Record<string, unknown>,
 ): readonly Record<string, unknown>[] {

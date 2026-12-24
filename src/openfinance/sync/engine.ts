@@ -28,6 +28,7 @@ import {
 } from './incremental.js';
 import {
   paginateResults,
+  readCompletePagedRows,
   readEntityId,
   readNestedResultRecords,
   readPagedRows,
@@ -45,6 +46,13 @@ type ConnectionRow = {
   connector_id: string | null;
   connector_name: string | null;
   status: string | null;
+};
+
+type InvestmentSyncRow = {
+  readonly id: string;
+  readonly name: string | null;
+  readonly subtype: string | null;
+  readonly status: string | null;
 };
 
 export type SyncSummary = {
@@ -285,7 +293,7 @@ async function syncPerConnectionEntities(
           const investmentTransactionCount = await syncInvestmentTransactions(
             db,
             client,
-            investment.id,
+            investment,
             options.lookbackDays,
             options.pageSize,
             syncedAt,
@@ -336,17 +344,14 @@ function listVisibleAccountsForConnection(
   }>;
 }
 
-function listInvestmentsForConnection(
-  db: DatabaseSync,
-  itemId: string,
-): Array<{ readonly id: string; readonly name: string | null }> {
+function listInvestmentsForConnection(db: DatabaseSync, itemId: string): InvestmentSyncRow[] {
   return db
     .prepare(
-      `SELECT id, name FROM investments
+      `SELECT id, name, subtype, status FROM investments
        WHERE connection_item_id = ?
        ORDER BY COALESCE(name, id) ASC, id ASC`,
     )
-    .all(itemId) as Array<{ readonly id: string; readonly name: string | null }>;
+    .all(itemId) as InvestmentSyncRow[];
 }
 
 function normalizeConnection(value: unknown): ConnectionRow | null {
@@ -780,6 +785,11 @@ async function syncInvestments(
         return;
       }
       const details = parseInvestmentDetails(record);
+      if (readFieldString(record, 'subtype') !== 'CDB' || details.status !== 'TOTAL_WITHDRAWAL') {
+        db.prepare('DELETE FROM sync_cursors WHERE resource = ?').run(
+          `investment_transactions:total_withdrawal:${id}`,
+        );
+      }
       const balanceCents =
         details.total_cents ??
         resolveInvestmentTotalCents(record) ??
@@ -825,7 +835,7 @@ async function syncInvestments(
 async function syncInvestmentTransactions(
   db: DatabaseSync,
   client: OpenFinanceClient,
-  investmentId: string,
+  investment: InvestmentSyncRow,
   lookbackDays: number,
   pageSize: number,
   syncedAt: string,
@@ -833,9 +843,20 @@ async function syncInvestmentTransactions(
   forceUpsert = false,
   signal?: AbortSignal,
 ): Promise<number> {
+  const investmentId = investment.id;
+  const terminal = investment.subtype === 'CDB' && investment.status === 'TOTAL_WITHDRAWAL';
+  const terminalMarkerKey = `investment_transactions:total_withdrawal:${investmentId}`;
+  if (terminal) {
+    if (forceUpsert) {
+      db.prepare('DELETE FROM sync_cursors WHERE resource = ?').run(terminalMarkerKey);
+    } else if (db.prepare('SELECT 1 FROM sync_cursors WHERE resource = ?').get(terminalMarkerKey)) {
+      return 0;
+    }
+  }
+  const fullHistory = forceUpsert || terminal;
   const cursorKey = `investment_transactions:investment:${investmentId}`;
-  const fromDate = resolveIncrementalFromDate(db, cursorKey, lookbackDays, 30, forceUpsert);
-  const knownIds = forceUpsert
+  const fromDate = resolveIncrementalFromDate(db, cursorKey, lookbackDays, 30, fullHistory);
+  const knownIds = fullHistory
     ? new Set<string>()
     : loadKnownIds(db, 'investment_transactions', 'investment_id', investmentId);
   const upsert = db.prepare(`
@@ -861,7 +882,7 @@ async function syncInvestmentTransactions(
         page,
         page_size: pageSize,
       });
-      return readPagedRows(result, page);
+      return terminal ? readCompletePagedRows(result, page) : readPagedRows(result, page);
     },
     (item) => {
       const record = readRecord(item);
@@ -896,7 +917,7 @@ async function syncInvestmentTransactions(
         if (!record) {
           return true;
         }
-        if (forceUpsert) {
+        if (fullHistory) {
           return false;
         }
         const id = readRowId(record);
@@ -907,14 +928,18 @@ async function syncInvestmentTransactions(
         return dateKey !== null && dateKey < fromDate;
       },
       shouldStopAfterPage: (rows) =>
-        forceUpsert
+        fullHistory
           ? false
           : isPageBeforeCutoff(rows, fromDate, (record) => readFieldString(record, 'date')),
       signal,
     },
   );
 
+  throwIfAborted(signal);
   upsertSyncCursor(db, cursorKey, maxOccurredAt, syncedAt);
+  if (terminal) {
+    upsertSyncCursor(db, terminalMarkerKey, syncedAt, syncedAt);
+  }
   return count;
 }
 
