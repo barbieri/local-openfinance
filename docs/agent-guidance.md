@@ -27,7 +27,9 @@ has enough behavioral coverage.
 agreement, the Biome schema version, native SQLite dependency policy, required
 QA gates, and pre-commit failure propagation. Its hook test invokes the real
 hook with a substitute `pnpm` executable and checks that a QA failure reaches
-the caller.
+the caller. `tests/pii-fixture-safety.test.ts` scans tracked files to block
+mathematically valid Brazilian CPFs/CNPJs and Itaú accounts, non-synthetic
+masked CPFs/card numbers, secrets, and local home paths from entering commits.
 
 Biome and TypeScript configurations own formatting and compiler rules.
 `tests/config.test.ts` checks example-config equivalence and defaults. Read those

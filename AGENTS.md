@@ -70,9 +70,11 @@ pin from `package.json`. Read dependencies and scripts from that manifest.
 `pnpm-workspace.yaml` owns the build allowlist, release-age gate, trust policy,
 and security overrides. Preserve those controls during dependency updates.
 
-Executable contracts live in `tests/repository-contracts.test.ts`. They check
-runtime/manager pin agreement, the Biome schema version, native SQLite
-dependency policy, the five QA gates, and pre-commit failure propagation.
+Executable contracts live in `tests/repository-contracts.test.ts` and
+`tests/pii-fixture-safety.test.ts`. They check runtime/manager pin agreement,
+the Biome schema version, native SQLite dependency policy, the five QA gates,
+pre-commit failure propagation, and absence of real CPFs/CNPJs, valid Itaú
+accounts, non-synthetic card/CPF masks, secrets, and local home paths.
 Biome and the TypeScript configurations own formatting and compiler rules.
 
 ## Formatting and QA (required)
@@ -186,6 +188,10 @@ canonical copy. Do not add locally authored skills to
   sort that copy in place instead of chaining `.toSorted()`.
 - Minimize change scope.
 - Do not commit secrets, `tmp/`, or browser profile data.
+- Never copy live OpenFinance names, CPFs, CNPJs, bank accounts, card last-4
+  digits, merchant references, or exact personal financial totals into tests or
+  docs. Use clearly synthetic fixtures with invalid check digits (enforced by
+  `tests/pii-fixture-safety.test.ts`).
 - Code and documentation should not use absolute paths to project files. Use
   project-relative paths.
 
